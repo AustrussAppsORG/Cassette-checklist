@@ -1,5 +1,5 @@
 /**
- * test/ui.mjs — boots structural-checklist.html in jsdom and clicks through it
+ * test/ui.mjs — boots cassette-checklist.html in jsdom and clicks through it
  * ---------------------------------------------------------------------------
  * Catches the failures that a parser test can't: a renamed element id, a
  * listener wired to the wrong button, a screen that renders nothing, progress
@@ -18,7 +18,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const APP = path.join(ROOT, 'structural-checklist.html');
+const APP = path.join(ROOT, 'cassette-checklist.html');
 
 let failures = 0;
 function check(label, actual, expected){
@@ -58,7 +58,7 @@ w.addEventListener('error', e => runtimeErrors.push(e.message));
 // list in step with the app: a name that disappears here is a rename to notice.
 const code = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(x => x[1]).join('\n');
 const expose = '\n;Object.assign(window,{Store,AppState,CV,DV,renderJobList,renderCutList,' +
-               'fileCounts,fileProgress,jobProgress,showScreen,setTabbarVisible,jobMatches,classifyAttachments});';
+               'fileCounts,fileProgress,jobProgress,showScreen,setTabbarVisible,jobMatches,classifyAttachments,getWorkOrders});';
 try{
   w.eval(code + expose);
 }catch(e){
@@ -77,19 +77,21 @@ console.log('\njob list + search');
 w.eval(`
   Store.setWorkerUrl('https://x.workers.dev'); Store.setAppKey('k');
   AppState.jobs = [
-    {rowId:1, sheetId:2, workOrderId:'W-14116', zone:'UNIT 9', complete:'Not Started',
-     itemTypes:'Girder Trusses', finishes:'Galvanised', designer:'N.N'},
-    {rowId:3, sheetId:2, workOrderId:'W-14132', zone:'ZONE A3', complete:'Partially Complete',
-     itemTypes:'Columns', finishes:'REC-Painted', totalWeightKg: 820}
+    {rowId:1, sheetId:2, workOrderId:'W-14587', zone:'25363 - Calderwood - D1', complete:'Not Started',
+     designer:'A. Jafar', cassetteCount:21, drawingCount:21, purlinWorkOrder:'W-14585'},
+    {rowId:3, sheetId:2, workOrderId:'W-14504', zone:'25411 - The Ponds - E1', complete:'Partially Complete',
+     totalWeightKg: 11989, maxDimensionMm: 13245, bridgingWorkOrder:'W-14502'}
   ];
   setTabbarVisible(true); showScreen('screen-jobs'); renderJobList();
 `);
 check('both jobs render', d.querySelectorAll('.job-card').length, 2);
 check('weight chip shown', !!d.querySelector('.meta-chip.weight'), true);
-w.eval("AppState.jobSearchTerm='a3 columns'; renderJobList();");
+check('cassette and drawing counts shown', /21<\/b> cassettes.*21<\/b> drawings/.test(d.querySelector('.job-card').innerHTML), true);
+check('max dimension chip shown', d.querySelectorAll('.job-card')[1].textContent.includes('Max 13245 mm'), true);
+w.eval("AppState.jobSearchTerm='ponds e1'; renderJobList();");
 check('multi-word search across fields', d.querySelectorAll('.job-card').length, 1);
-w.eval("AppState.jobSearchTerm='galv'; renderJobList();");
-check('search matches finishes', d.querySelectorAll('.job-card').length, 1);
+w.eval("AppState.jobSearchTerm='W-14585'; renderJobList();");
+check('search matches the linked purlin work order', d.querySelectorAll('.job-card').length, 1);
 w.eval("AppState.jobSearchTerm='zzz'; renderJobList();");
 check('no match shows empty state', !!d.querySelector('#jobListContainer .empty'), true);
 w.eval("AppState.jobSearchTerm=''; renderJobList();");
@@ -102,14 +104,48 @@ const kinds = w.eval(`JSON.stringify(classifyAttachments([
   {name:'25363 ZONE A3 - CUT LENGTHS.pdf'}, {name:'25363_ZONE_A3_-_CUT_LENGTHS.pdf'},
   {name:'Combined Structural.pdf'}, {name:'notes.dxf'},
   {name:'25415-LGS-1-600 [A] BUILDING 1 - Detailer - Report - Girders.pdf'},
-  {name:'22095-LGS-B1-040 (A) Unit 181 - Job Info File - Structural.pdf'}
+  {name:'22095-LGS-B1-040 (A) Unit 181 - Job Info File - Structural.pdf'},
+  {name:'25363-LGS-D1-720 [1] ZONE D1 - Yard List - Purlin Cassette.pdf'},
+  {name:'25411-LGS-E1-270 [C] BUILDING E - PRODUCTION - CASSETTES.pdf'}
 ]).map(a => a.name + '=' + a.kind))`);
-check('excludes generated files and detailer reports, routes by name', JSON.parse(kinds), [
+check('excludes generated files, detailer reports and yard lists, routes by name', JSON.parse(kinds), [
   '25363 ZONE A3 - CUT LENGTHS.pdf=cutlist',
   '25363_ZONE_A3_-_CUT_LENGTHS.pdf=cutlist',
   'Combined Structural.pdf=drawings',
-  '22095-LGS-B1-040 (A) Unit 181 - Job Info File - Structural.pdf=cutlist'
+  '22095-LGS-B1-040 (A) Unit 181 - Job Info File - Structural.pdf=cutlist',
+  '25411-LGS-E1-270 [C] BUILDING E - PRODUCTION - CASSETTES.pdf=drawings'
 ]);
+
+/* ------------------------------------------------------ cassette report read */
+console.log('\ncassette report columns');
+{
+  // Shape of a real row from "Cassette - Work Orders", including the formula
+  // errors those rows carry until the scheduler fills them in.
+  const cols = ['Primary','Complete','Work Record URL','Project & Zone Number','Work Order Type','Designer',
+    'Scheduled Start Date','Scheduled End Date','C_Purlin Work Order ID','C_Bridging Work Order ID',
+    'C_No. Of Cassettes','C_No. of Cassette Drawings','C_Cassettes Total Weight (kg)','C_Max. Cassette Dimension (mm)'];
+  const cell = (i, value, displayValue) => ({ virtualColumnId: 100 + i, value, displayValue });
+  const report = {
+    columns: cols.map((title, i) => ({ title, virtualId: 100 + i })),
+    rows: [
+      { id: 11, sheetId: 8417646009601924, cells: [cell(0,'W-14587'), cell(1,'Not Started'), cell(2,'https://x'),
+        cell(3,'25363 - Calderwood - D1'), cell(4,'Cassettes'), cell(5,'ali@x','Ali Jafar'),
+        cell(7,'#INVALID DATA TYPE'), cell(8,'W-14585'), cell(9,'W-14'), cell(10,21), cell(11,21),
+        cell(12,9956), cell(13,10385)] },
+      { id: 12, sheetId: 8417646009601924, cells: [cell(0,'W-14455'), cell(1,'Complete')] }
+    ]
+  };
+  const prevFetch = w.fetch;
+  w.fetch = async () => ({ ok: true, json: async () => report, text: async () => '' });
+  const jobs = await w.getWorkOrders();
+  w.fetch = prevFetch;
+  check('complete rows hidden', jobs.length, 1);
+  const j = jobs[0];
+  check('cassette columns read by title',
+    [j.workOrderId, j.zone, j.designer, j.cassetteCount, j.drawingCount, j.totalWeightKg, j.maxDimensionMm, j.purlinWorkOrder, j.bridgingWorkOrder],
+    ['W-14587', '25363 - Calderwood - D1', 'Ali Jafar', 21, 21, 9956, 10385, 'W-14585', 'W-14']);
+  check('formula error shown as blank, not "#INVALID DATA TYPE"', j.endDate, null);
+}
 
 /* ---------------------------------------------------------- cut list screen */
 console.log('\ncut list: ticks and counters');
@@ -230,7 +266,7 @@ function route(url, opts){
 w.fetch = async (url, opts) => route(url, opts);
 // The newest app save says it was drawn from version 70.
 w.pdfjsLib.getDocument = () => ({ promise: Promise.resolve(Object.assign(fakePdf(1), {
-  getMetadata: async () => ({ info: { Keywords: 'austruss-ssc-markup ssc-source:70' } })
+  getMetadata: async () => ({ info: { Keywords: 'austruss-csc-markup csc-source:70' } })
 })) });
 await w.eval("loadWorkingBytes({ id: 77, name: 'CUT LENGTHS.pdf', kind: 'cutlist' })");
 const downloads = calls.filter(c => c.url.includes('/download')).map(c => new URL(c.url).searchParams.get('attachmentId'));
@@ -263,7 +299,7 @@ check('one upload, for the file that has counts and bytes', uploads.length, 1);
 check('uploaded as a new version of the original, same name',
   [up.get('mode'), up.get('attachmentId'), up.get('filename')], ['version', '77', 'CUT LENGTHS.pdf']);
 check('no IN PROGRESS copy is created', calls.some(c => decodeURIComponent(c.url).includes('IN PROGRESS')), false);
-check('markup is keyworded with its clean source', w.eval('JSON.stringify(window.__keywords)'), '["austruss-ssc-markup","ssc-source:70"]');
+check('markup is keyworded with its clean source', w.eval('JSON.stringify(window.__keywords)'), '["austruss-csc-markup","csc-source:70"]');
 
 console.log('\nruntime errors: ' + (runtimeErrors.length ? runtimeErrors.join('; ') : 'none'));
 console.log(failures + ' failure(s).');

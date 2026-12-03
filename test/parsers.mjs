@@ -2,7 +2,7 @@
  * test/parsers.mjs — runs the app's REAL parsers against every PDF in samples/
  * ---------------------------------------------------------------------------
  * The point of this harness is that it doesn't reimplement anything. It pulls
- * the parser functions straight out of structural-checklist.html and runs them
+ * the parser functions straight out of cassette-checklist.html and runs them
  * in Node against the same pdf.js version the tablet loads from the CDN, so a
  * pass here means the tablet will behave the same way.
  *
@@ -23,7 +23,7 @@ const pdfjsLib = require('pdfjs-dist/legacy/build/pdf.js');
 const PDFLib = require('pdf-lib');
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const APP = path.join(ROOT, 'structural-checklist.html');
+const APP = path.join(ROOT, 'cassette-checklist.html');
 const SAMPLES = path.join(ROOT, 'samples');
 const OUT = path.join(ROOT, 'test', 'out');
 
@@ -63,6 +63,17 @@ function loadParsers(){
 
 const api = loadParsers();
 const bytes = f => new Uint8Array(fs.readFileSync(f));
+
+/* --------------------------------------------------------- pinned answers */
+// [page, mark, qty] per sample. E1 page 15 draws a second small cassette over
+// the title block, whose SR118 label used to be read as the mark. D1 prints
+// real quantities in its MARK/QTY table (C113 is 11 off one drawing).
+const EXPECT = {
+  '25411-LGS-E1-270 [C] BUILDING E - PRODUCTION - CASSETTES.pdf': [[1, 'CA1000', 1], [15, 'CA1014', 1]],
+  '25363-LGS-D1-270 [A] ZONE D1 - Cassettes.pdf': [[1, 'C100', 1], [2, 'C101', 5], [14, 'C113', 11]],
+  '25411-LGS-F1-270 [B] ZONE F1 - PRODUCTION - CASSETTES.pdf': [[1, 'CA1000', 1]],
+  '25403-LGS-A1-270 [B] ZONE A1 - PRODUCTION - C250 CASSETTES.pdf': [[1, 'CA1000', 1]]
+};
 
 /* ------------------------------------------------------------------ report */
 let failures = 0;
@@ -124,6 +135,17 @@ async function checkDrawings(file){
   const keys = pages.map(p => p.key);
   if(new Set(keys).size !== keys.length) fail('duplicate page keys: counts would collide');
   pages.forEach(p => { if(!p.qty || p.qty < 1) fail('page ' + p.page + ': qty missing'); });
+  // A whole cassette weighs hundreds of kg. A single-digit or teens "weight"
+  // means the TOTAL row's member count was read instead of its WT value.
+  pages.filter(p => p.template === 'cassette').forEach(p => {
+    if(p.weightKg == null || p.weightKg < 50) fail('page ' + p.page + ' (' + p.mark + '): cassette weight ' + p.weightKg + ' kg looks like a misread');
+  });
+  // Known answers from real sheets. Each was wrong once; keep them pinned.
+  (EXPECT[path.basename(file)] || []).forEach(([page, mark, qty]) => {
+    const p = pages.find(x => x.page === page);
+    if(!p || p.mark !== mark || p.qty !== qty)
+      fail('page ' + page + ': expected ' + mark + ' x' + qty + ', got ' + (p ? p.mark + ' x' + p.qty : 'nothing'));
+  });
 
   if(wantAnnotate){
     const counts = {};
