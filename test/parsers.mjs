@@ -58,7 +58,7 @@ function loadParsers(){
     return { CONFIG, loadPdf, extractCutList, buildDrawingIndex,
              annotateCutListPdf, annotateDrawingsPdf, classifyAttachments, extractTags,
              markupKeywords, parseMarkupKeywords,
-             cassetteLabelList, cassetteLabelLayout, cassetteLabelZpl, cassetteBatchZpl, labelJob, drawingRef,
+             cassetteLabelList, cassetteLabelLayout, cassetteLabelZpl, cassetteBatchZpl, labelJob, drawingRef, rotateLayout,
              normalisePrinterHost, printerPostUrl };`);
   return fn(...Object.values(ctx));
 }
@@ -219,7 +219,7 @@ for(const f of files){
 // Cassette labels, from the real drawings: one label per physical cassette,
 // everything on the 100 x 150 mm label, and the logo sent once per zone.
 {
-  console.log('\n=== cassette labels (100 x 150 mm, 203 dpi)');
+  console.log('\n=== cassette labels (100 x 150 mm stock, landscape, 203 dpi)');
   const cfg = { widthMm: 100, heightMm: 150, dpi: 203 };
   const job = api.labelJob({ zone: '25363 - Calderwood - D1', workOrderId: 'W-14587',
     permalink: 'https://app.smartsheet.com/sheets/8417646009601924?rowId=1426283039555460' });
@@ -234,11 +234,33 @@ for(const f of files){
       fail(f + ': expected ' + want[key][0] + ' marks / ' + want[key][1] + ' labels');
     sum.list.forEach(c => {
       const L = api.cassetteLabelLayout(c, job, cfg);
-      if(L.w !== 799 || L.h !== 1199) fail('label is ' + L.w + ' x ' + L.h + ' dots, not 100 x 150 mm');
-      L.items.forEach(it => {
-        const w = it.t === 'qr' ? it.mag * it.modules : it.w, h = it.t === 'qr' ? w : (it.h || it.size);
-        if(it.x < 0 || it.y < 0 || it.x + w > L.w || it.y + h > L.h) fail(c.mark + ': ' + it.t + ' "' + (it.text || '') + '" runs off the label');
-      });
+      if(L.w !== 1199 || L.h !== 799) fail('label is ' + L.w + ' x ' + L.h + ' dots, not 150 x 100 mm landscape');
+      const R = api.rotateLayout(L);
+      if(R.w !== 799 || R.h !== 1199) fail('turned label is ' + R.w + ' x ' + R.h + ' dots, not 100 x 150 mm stock');
+      // Turned text runs down the stock: its box is size across, w down.
+      const box = (it, rot) => {
+        if(it.t === 'qr') return [it.x, it.y, it.mag * it.modules, it.mag * it.modules];
+        if(it.t === 'text') return rot ? [it.x, it.y, it.size, it.w] : [it.x, it.y, it.w, it.size];
+        return [it.x, it.y, it.w, it.h];
+      };
+      [L, R].forEach(X => X.items.forEach(it => {
+        const [x, y, w, h] = box(it, X.rot);
+        if(x < 0 || y < 0 || x + w > X.w || y + h > X.h) fail(c.mark + ': ' + it.t + ' "' + (it.text || '') + '" runs off the label');
+      }));
+      // Nothing overlaps on the landscape label, except the logo on its bar.
+      const solid = L.items.filter(it => it.t !== 'rect' || it.y > 0).filter(it => !it.inv && it.t !== 'bits');
+      solid.forEach((a, i) => solid.slice(i + 1).forEach(b => {
+        const [ax, ay, aw, ah] = box(a), [bx, by, bw, bh] = box(b);
+        if(ax < bx + bw && bx < ax + aw && ay < by + bh && by < ay + ah) fail(c.mark + ': "' + (a.text || a.t) + '" overlaps "' + (b.text || b.t) + '"');
+      }));
+      const texts = L.items.filter(it => it.t === 'text').map(it => it.text);
+      if(!texts.includes(c.mark)) fail(c.mark + ': mark missing');
+      const markSize = L.items.find(it => it.text === c.mark).size;
+      if(markSize < 240) fail(c.mark + ': mark only ' + markSize + ' dots tall');
+      if(c.weightKg && !texts.some(t => / KG$/.test(t))) fail(c.mark + ': weight missing');
+      if(texts.some(t => /^(DWG|PAGE|WORK ORDER)$/.test(t) || t === job.workOrderId)) fail(c.mark + ': drawing, page or work order still on the label');
+      const z = api.cassetteLabelZpl(c, job, cfg);
+      if(!z.includes('^PW799^LL1199') || !z.includes('^A0R,') || z.includes('^A0N,')) fail(c.mark + ': not printed turned for the 100 mm stock');
       if(!new RegExp('\\^PQ' + c.qty + '\\^XZ$').test(api.cassetteLabelZpl(c, job, cfg))) fail(c.mark + ': not printed ' + c.qty + ' times');
     });
     const parts = api.cassetteBatchZpl(sum.list, job, cfg);

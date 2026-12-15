@@ -4139,9 +4139,9 @@ function layoutZpl(L){
     } else if(it.t === 'text'){
       // White on the black bar: ^FR prints the text in reverse. Only once,
       // a second reversed pass would cancel the first where they overlap.
-      const fd = '^A0N,' + it.size + ',' + it.size + '^FB' + it.w + ',1,0,' + it.align + (it.inv ? '^FR' : '') + '^FD' + zplText(it.text) + '^FS';
+      const fd = '^A0' + (L.rot ? 'R' : 'N') + ',' + it.size + ',' + it.size + '^FB' + it.w + ',1,0,' + it.align + (it.inv ? '^FR' : '') + '^FD' + zplText(it.text) + '^FS';
       // Twice, a couple of dots apart: font 0 is bold, this makes it bolder.
-      (it.big || it.inv ? [0] : [0, bold]).forEach(o => { z += '^FO' + (it.x + o) + ',' + it.y + fd; });
+      (it.big || it.inv ? [0] : [0, bold]).forEach(o => { z += '^FO' + (it.x + (L.rot ? 0 : o)) + ',' + (it.y + (L.rot ? o : 0)) + fd; });
     } else if(it.t === 'qr'){
       // Model 2, error correction M: fewer, bigger squares than H or Q.
       z += '^FO' + it.x + ',' + it.y + '^BQN,2,' + it.mag + '^FDMA,' + zplText(it.data) + '^FS';
@@ -4260,73 +4260,95 @@ function cassetteLabelList(files, parsedByName){
    fits (read from across the bay and from a crane), a rule, the details in
    two columns (weight, length, how many off, drawing, page), and along the
    bottom the work order with the QR (the job's Smartsheet row) on its right. */
-const CASSETTE_MARK_MAX = 320;   // dots at 203 dpi: 40 mm
-const CASSETTE_WO = 96;          // the work order along the bottom: 12 mm
-const CASSETTE_QR_MAX = 360;     // 45 mm
+const CASSETTE_MARK_MAX = 440;   // dots at 203 dpi: 55 mm (most marks hit the width first)
+const CASSETTE_WEIGHT = 176;     // the weight: 22 mm
+const CASSETTE_QR_MAX = 168;     // 21 mm, bottom right
+const CASSETTE_HEAD = 88;        // the job line in the top bar: 11 mm
+
+/* Cassette labels read landscape (Dec 2026, the bay asked): 150 mm across,
+   100 mm tall, job across the top, the mark huge, the weight big along the
+   bottom with qty and length small beside it, a small QR in the corner.
+   The stock still feeds 100 mm wide through the printer, so the layout is
+   drawn landscape (the print dialog uses it as is) and turned a quarter
+   turn for the Zebra by rotateLayout. */
+function landscapeCfg(cfg){
+  return cfg.heightMm > cfg.widthMm ? Object.assign({}, cfg, { widthMm: cfg.heightMm, heightMm: cfg.widthMm }) : cfg;
+}
 function cassetteLabelLayout(c, job, cfg){
-  const g = labelGeom(cfg);
-  const inner = g.w - 2 * g.m, right = g.w - g.m;
-  const head = Math.round(LABEL_HEAD * g.s);
+  const g = labelGeom(landscapeCfg(cfg));
+  const inner = g.w - 2 * g.m, right = g.w - g.m, bottom = g.h - g.m;
+  const head = Math.round(CASSETTE_HEAD * g.s);
   const barH = g.m + head + g.gap;
   const bar = labelTopBar(g, barH);
   const items = bar.items.slice();
   const line = fitHeadLine(job, right - bar.textX, head, g.t - Math.round(8 * g.s));
   items.push({ t: 'text', x: bar.textX, y: Math.round((barH - line.size) / 2), w: right - bar.textX, size: line.size, align: 'L', text: line.text, inv: true });
 
-  // Mark band.
-  const bandTop = barH + 2 * g.gap;
-  const bandH = Math.round(CASSETTE_MARK_MAX * g.s);
-  // fitFont is tuned to the Zebra's condensed font 0; the print dialog's
-  // Arial runs about a fifth wider, so leave that much slack or a 6-character
-  // mark (CA1014) runs off the edge there.
-  const markH = fitFont(c.mark, Math.round(inner * 0.8), bandH);
-  items.push({ t: 'text', x: g.m, y: bandTop + Math.round((bandH - markH) / 2), w: inner, size: markH, align: 'C', text: c.mark, big: true });
-  const ruleY = bandTop + bandH + 2 * g.gap;
-  items.push({ t: 'rect', x: g.m, y: ruleY, w: inner, h: Math.max(2, Math.round(4 * g.s)) });
-
-  // Details: key on the left, value beside it. Values get the rest of the
-  // width; the printer squashes text wider than its box, so long values
-  // step down a size rather than overrun.
-  const rows = [];
-  if(c.weightKg) rows.push(['WEIGHT', (Math.round(c.weightKg * 10) / 10) + ' KG']);
-  if(c.lengthMm) rows.push(['LENGTH', Math.round(c.lengthMm) + ' MM']);
-  if(c.qty > 1) rows.push(['QTY', c.qty + ' OFF THIS MARK']);
-  if(c.drawing) rows.push(['DWG', c.drawing]);
-  if(c.page) rows.push(['PAGE', c.page + (c.pages ? ' OF ' + c.pages : '')]);
-  // Key column sized to its widest word, generously: the print dialog's
-  // Arial is wider than the Zebra's condensed font 0.
-  const keyW = Math.max(0, ...rows.map(([k]) => Math.ceil(k.length * g.t * 0.8))) + 2 * g.gap;
-  const valW = inner - keyW;
-  const lineH = g.t + Math.round(16 * g.s);
-  let y = ruleY + 3 * g.gap;
-  rows.forEach(([k, v]) => {
-    const vs = Math.min(g.t, Math.max(Math.round(32 * g.s), Math.floor(valW / (Math.max(1, String(v).length) * 0.62))));
-    items.push({ t: 'text', x: g.m, y, w: keyW - g.gap, size: g.t, align: 'L', text: k });
-    items.push({ t: 'text', x: g.m + keyW, y: y + (g.t - vs), w: valW, size: vs, align: 'L', text: v });
-    y += lineH;
-  });
-
-  // Bottom: QR on the right, as big as the space allows; work order to its left.
+  // Bottom row: the weight big on the left, qty and length small in the
+  // middle, the QR small on the right.
   const data = job.permalink || ((job.workOrderId || '') + ' ' + c.mark);
   const modules = qrModules(data.length);
-  const room = g.h - g.m - (y + g.gap);
-  const mag = Math.max(1, Math.min(12, Math.floor(Math.min(Math.round(CASSETTE_QR_MAX * g.s), room) / modules)));
+  const mag = Math.max(1, Math.floor(Math.round(CASSETTE_QR_MAX * g.s) / modules));
   const qrSize = mag * modules;
-  const qrX = right - qrSize, qrY = g.h - g.m - qrSize;
-  items.push({ t: 'qr', x: qrX, y: qrY, mag, modules, data });
-  const wo = job.workOrderId || '';
-  if(wo){
-    const woW = qrX - g.m - 2 * g.gap;
-    const woH = Math.min(Math.round(CASSETTE_WO * g.s), fitFont(wo, woW, Math.round(CASSETTE_WO * g.s)));
-    items.push({ t: 'text', x: g.m, y: g.h - g.m - woH, w: woW, size: woH, align: 'L', text: wo, big: true });
-    items.push({ t: 'text', x: g.m, y: g.h - g.m - woH - g.gap - g.t, w: woW, size: g.t, align: 'L', text: 'WORK ORDER' });
+  const rowH = Math.max(qrSize, Math.round(CASSETTE_WEIGHT * g.s));
+  const rowTop = bottom - rowH;
+  items.push({ t: 'qr', x: right - qrSize, y: bottom - qrSize, mag, modules, data });
+  const small = [];
+  if(c.qty > 1) small.push('QTY ' + c.qty + ' OFF');
+  if(c.lengthMm) small.push('LENGTH ' + Math.round(c.lengthMm));
+  const smallW = small.length ? Math.max(...small.map(t => roomFor(t, g.t))) : 0;
+  const smallX = right - qrSize - 2 * g.gap - smallW;
+  small.forEach((t, i) => {
+    const y = rowTop + Math.round((rowH - small.length * g.t - (small.length - 1) * 2 * g.gap) / 2) + i * (g.t + 2 * g.gap);
+    items.push({ t: 'text', x: smallX, y, w: smallW, size: g.t, align: 'L', text: t });
+  });
+  if(c.weightKg){
+    const wt = (Math.round(c.weightKg * 10) / 10) + ' KG';
+    const wtW = (small.length ? smallX : right - qrSize) - g.m - 3 * g.gap;
+    // 85% of the room: the print dialog's Arial is wider than font 0.
+    const wtH = fitFont(wt, Math.round(wtW * 0.85), Math.round(CASSETTE_WEIGHT * g.s));
+    items.push({ t: 'text', x: g.m, y: rowTop + Math.round((rowH - wtH) / 2), w: wtW, size: wtH, align: 'L', text: wt, big: true });
   }
+  const ruleH = Math.max(2, Math.round(4 * g.s));
+  const ruleY = rowTop - 2 * g.gap - ruleH;
+  items.push({ t: 'rect', x: g.m, y: ruleY, w: inner, h: ruleH });
+
+  // The mark: everything between the bar and the rule, as big as fits.
+  // fitFont is tuned to the Zebra's condensed font 0; the print dialog's
+  // Arial runs about a fifth wider, so leave that much slack.
+  const bandTop = barH + g.gap, bandH = Math.min(Math.round(CASSETTE_MARK_MAX * g.s), ruleY - g.gap - bandTop);
+  const markH = fitFont(c.mark, Math.round(inner * 0.8), bandH);
+  items.push({ t: 'text', x: g.m, y: bandTop + Math.round((ruleY - bandTop - markH) / 2), w: inner, size: markH, align: 'C', text: c.mark, big: true });
   return { w: g.w, h: g.h, s: g.s, items };
+}
+/* A landscape layout turned a quarter turn clockwise to print on stock that
+   feeds portrait: the label's top edge comes out along the printer's right
+   edge. Text is drawn rotated (^A0R) and the logo bitmap is turned with it.
+   ^FO is the top-left corner of the rotated box. The QR is square and reads
+   any way round, so it's only moved. */
+function rotateLayout(L){
+  const W = L.h;
+  const at = (it, h) => ({ x: W - it.y - h, y: it.x });
+  return { w: W, h: L.w, s: L.s, rot: true, items: L.items.map(it => {
+    if(it.t === 'rect') return Object.assign({}, it, at(it, it.h), { w: it.h, h: it.w });
+    if(it.t === 'bits'){
+      const rows = [];
+      for(let r = 0; r < it.w; r++){
+        const row = [];
+        for(let c = 0; c < it.h; c++) row.push(it.rows[it.h - 1 - c][r]);
+        rows.push(row);
+      }
+      return Object.assign({}, it, at(it, it.h), { w: it.h, h: it.w, rows });
+    }
+    if(it.t === 'text') return Object.assign({}, it, at(it, it.size));
+    return Object.assign({}, it, at(it, it.mag * it.modules));
+  }) };
 }
 // ZPL for one mark: the label once, printed qty times (^PQ), so a mark that's
 // 11 off is one short send, not eleven.
 function cassetteLabelZpl(c, job, cfg){
-  return layoutZpl(cassetteLabelLayout(c, job, cfg)).replace(/\^XZ$/, '^PQ' + c.qty + '^XZ');
+  const L = cassetteLabelLayout(c, job, cfg);
+  return layoutZpl(cfg.heightMm > cfg.widthMm ? rotateLayout(L) : L).replace(/\^XZ$/, '^PQ' + c.qty + '^XZ');
 }
 /* A whole zone in one go. The logo bitmap is the same on every label, so it's
    stored on the printer once (~DG) and recalled (^XG) instead of being sent
@@ -5824,7 +5846,7 @@ async function sendNetwork(zpl){
 
 /* ---------- Print-dialog fallback: the same labels as HTML pages ---------- */
 function printHtmlLabels(pagesHtml){
-  const cfg = Store.getLabelCfg();
+  const cfg = landscapeCfg(Store.getLabelCfg());   // cassette labels read landscape
   const area = document.getElementById('labelPrintArea');
   let style = document.getElementById('labelPageStyle');
   if(!style){ style = document.createElement('style'); style.id = 'labelPageStyle'; document.head.appendChild(style); }
@@ -5932,7 +5954,7 @@ function confirmPrintAll(job, sum){
     const ok = await printLabels(
       cassetteBatchZpl(sum.list, lj, cfg),
       () => sum.list.map(c => {
-        const page = layoutHtml(cassetteLabelLayout(c, lj, cfg), cfg, qrLib());
+        const page = layoutHtml(cassetteLabelLayout(c, lj, cfg), landscapeCfg(cfg), qrLib());
         return new Array(c.qty).fill(page).join('');
       }).join(''),
       (i, n) => toast('Sending labels to the printer: ' + Math.round(100 * i / n) + '%')

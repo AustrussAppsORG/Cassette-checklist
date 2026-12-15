@@ -131,14 +131,19 @@ labels (`^PQ11`, sent once).
   `roomFor`, the Bluetooth `Printer`, the print-dialog fallback, the bundled
   qrcode-generator). Read its CLAUDE.md "Printing" section: its rules apply
   here. Only `LABEL_TEXT` (7 mm) and `LABEL_HEAD` (9 mm) are bigger.
-- Labels are **100 x 150 mm portrait** (`^PW799 ^LL1199` at 203 dpi), the
-  bay's spec (Dec 2026). `cassetteLabelLayout`: black bar with the logo and
-  "25363 - CALDERWOOD - D1", the mark as big as fits, a rule, then weight,
-  length, qty off, drawing ("LGS-E1-270 [C]", `drawingRef`) and page, and
-  along the bottom the work order with the QR (the job's Smartsheet row,
-  `getRowPermalink`) on its right.
-- The mark is sized to 80% of the width: `fitFont` is tuned to the Zebra's
-  condensed font 0, and the print dialog's Arial is wider.
+- Labels are **100 x 150 mm stock read landscape** (the bay's spec, Dec
+  2026). `cassetteLabelLayout` draws them 150 x 100 (`landscapeCfg`): black
+  bar with the logo and "25363 - CALDERWOOD - D1", the mark as big as fits
+  (up to 55 mm), a rule, then along the bottom the weight big, qty off and
+  length small, and a small QR (the job's Smartsheet row, `getRowPermalink`)
+  in the corner. No drawing, page or work order: the bay asked for less.
+- The stock still feeds 100 mm wide, so `rotateLayout` turns the layout a
+  quarter turn for the Zebra (`^PW799 ^LL1199`, text as `^A0R`, the logo
+  bitmap turned too). The print dialog gets the landscape layout and a
+  150 x 100 mm page. ^FO on a rotated ^FB field is its box's top-left; if a
+  real print ever comes out shifted, that's the place to look.
+- The mark and weight are sized to 80 to 85% of their width: `fitFont` is
+  tuned to the Zebra's condensed font 0, and the print dialog's Arial is wider.
 - A whole zone goes as one batch (`cassetteBatchZpl`): the logo bitmap is
   stored on the printer once (`~DGR:CSCLOGO.GRF`) and recalled with `^XG` on
   every label. That keeps a zone to roughly 20 to 35 KB over Bluetooth.
@@ -157,7 +162,8 @@ labels (`^PQ11`, sent once).
   If Chrome blocks an https page calling an http printer, fall back to the
   print dialog with the Zebra Print Service app. Pinned in `test/ui.mjs`.
 - `test/parsers.mjs` builds the real labels from every sample: the label
-  count per zone, every box inside the label, `^PQ` per mark, and the logo
+  count per zone, every box inside the label both ways round, nothing
+  overlapping, `^A0R` on the turned label, `^PQ` per mark, and the logo
   sent once.
 
 ## PDF parsing
