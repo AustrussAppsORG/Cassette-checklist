@@ -2962,6 +2962,9 @@ var qrcode = function() {
   #labelsBar .btn{flex:1;min-height:56px;font-size:16px;}
   .label-summary{font-size:14px;line-height:1.5;margin-bottom:12px;}
   .label-summary .marks{font-size:13px;color:var(--muted);margin-top:6px;word-break:break-word;}
+  .label-summary .lchk{margin-top:6px;font-weight:700;}
+  .label-summary .lchk.ok{color:#2F7A5C;}
+  .label-summary .lchk.bad{color:var(--bad);}
   .label-summary .warn{color:var(--bad);font-weight:700;margin-top:6px;}
   .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;}
   ol.steps{margin:0;padding-left:20px;font-size:14px;line-height:1.5;}
@@ -3918,13 +3921,51 @@ function membersTotalWeight(items){
 // first: without it the detailer strategy picks a member (BR101) out of the
 // drawing as the mark. The QTY is real (CA1001 is 7 off), and the MEMBERS
 // TOTAL is the weight of one cassette.
+//
+// One drawing can also be several cassettes with different numbers, built
+// the same: "MARK:" with a list under it, "CA1004 (1x)", "CA1005 (1x)",
+// "CA1006 (1x)" (25411 The Ponds F1 pages 5 and 12, Dec 2026). Each gets
+// its own labels; the page counts as their total. The list may come as
+// separate lines under MARK: or run on in one line, so both are read.
+const MARK_LIST_RE = /([A-Z]{1,4}\d{2,6}[A-Z]?)\s*(?:\(\s*(\d+)\s*[xX×]\s*\))?/g;
+function readMarkList(items){
+  const lbl = items.find(i => /^MARK:/i.test(i.s.trim()));
+  if(!lbl) return null;
+  const lines = [lbl.s.trim().replace(/^MARK:\s*/i, '')];
+  // Lines straight under it, each within ~2 lines of the last. Roughly the
+  // same column: on E1 the list starts 20pt left of "MARK:".
+  let lastY = lbl.y;
+  items.filter(i => Math.abs(i.x - lbl.x) < 30 && i.y > lbl.y).sort((a, b) => a.y - b.y).forEach(i => {
+    if(i.y - lastY > 24 || /^QTY:/i.test(i.s.trim())) { lastY = -1e9; return; }
+    lines.push(i.s.trim());
+    lastY = i.y;
+  });
+  const list = [];
+  for(const line of lines.filter(Boolean)){
+    // Stop at the first line that isn't marks (a member label or a note).
+    const marks = [...line.toUpperCase().matchAll(MARK_LIST_RE)];
+    if(!marks.length || line.toUpperCase().replace(MARK_LIST_RE, '').replace(/[\s,;&+]/g, '')) break;
+    marks.forEach(m => list.push({ mark: m[1], qty: m[2] ? Math.max(1, parseInt(m[2], 10)) : null }));
+  }
+  return list.length ? list : null;
+}
 function strategyCassetteMarkQty(items){
-  const m = items.map(i => i.s.trim().match(/^MARK:\s*(\S+)$/i)).find(Boolean);
-  if(!m || !CASSETTE_MARK_RE.test(m[1].toUpperCase())) return null;
+  const list = readMarkList(items);
+  if(!list) return null;
   const q = items.map(i => i.s.trim().match(/^QTY:\s*(\d+)$/i)).find(Boolean);
-  const qty = q ? Math.max(1, parseInt(q[1], 10)) : 1;
   const w = membersTotalWeight(items);
-  return { mark: m[1].toUpperCase(), qty, lengthMm: null, weightKg: w == null ? null : w * qty, unitWeightKg: w, template: 'cassette' };
+  if(list.length === 1){
+    // "MARK: CA1001" with "QTY: 7" alongside; a "(7x)" after the mark also works.
+    const qty = q ? Math.max(1, parseInt(q[1], 10)) : (list[0].qty || 1);
+    return { mark: list[0].mark, qty, lengthMm: null, weightKg: w == null ? null : w * qty, unitWeightKg: w, template: 'cassette' };
+  }
+  const marks = list.map(m => ({ mark: m.mark, qty: m.qty || 1 }));
+  const qty = marks.reduce((a, m) => a + m.qty, 0);
+  const out = { mark: marks.map(m => m.mark).join(' / '), marks, qty, lengthMm: null,
+                weightKg: w == null ? null : w * qty, unitWeightKg: w, template: 'cassette' };
+  // A QTY: line that disagrees with the list is worth a look before printing.
+  if(q && parseInt(q[1], 10) !== qty) out.note = 'QTY ' + q[1] + ' on the sheet, but the marks listed add up to ' + qty;
+  return out;
 }
 
 // Fabrication callouts. Same vocabulary as the LGS app plus the structural
@@ -4334,11 +4375,61 @@ function cassetteLabelList(files, parsedByName){
       if(!p.mark){ unread.push({ file: f.name, page: p.page }); return; }
       const qty = Math.max(1, p.qty || 1);
       const unit = p.unitWeightKg || (p.weightKg && qty ? p.weightKg / qty : null);
-      list.push({ mark: p.mark, qty, weightKg: unit || null, lengthMm: p.lengthMm || null,
-                  drawing: drawingRef(f.name), page: p.page, pages: parsed.pages.length });
+      // One drawing, several cassette numbers: a label run for each.
+      (p.marks || [{ mark: p.mark, qty }]).forEach(m => {
+        list.push({ mark: m.mark, qty: m.qty, weightKg: unit || null, lengthMm: p.lengthMm || null,
+                    drawing: drawingRef(f.name), page: p.page, pages: parsed.pages.length,
+                    shared: p.marks ? p.marks.length : 0, note: p.note || '' });
+      });
     });
   });
   return { list, unread, labels: list.reduce((a, c) => a + c.qty, 0) };
+}
+
+/* Checks before printing a zone, so a missed cassette shows up on the
+   tablet rather than on the truck. Each is { ok, text }:
+   - the label count against Smartsheet's C_No. Of Cassettes (entered by
+     hand and not always right, so a mismatch is a prompt to look, not a stop);
+   - gaps in the mark numbers (CA1016 then CA1028: E1 had eleven missing);
+   - a mark on more than one page;
+   - drawings with several cassette numbers, listed so they can be checked
+     against the sheet;
+   - a QTY on a sheet that disagrees with its mark list. */
+function labelChecks(sum, job){
+  const out = [];
+  const n = sum.labels;
+  if(job && job.cassetteCount){
+    out.push(job.cassetteCount === n
+      ? { ok: true, text: 'Matches Smartsheet: ' + n + ' cassettes' }
+      : { ok: false, text: 'Smartsheet says ' + job.cassetteCount + ' cassettes, the drawings add up to ' + n });
+  }
+  // Gaps: per prefix and number of digits, between the lowest and highest.
+  const groups = {};
+  sum.list.forEach(c => {
+    const m = String(c.mark).match(/^([A-Z]+)(\d+)$/);
+    if(m) (groups[m[1] + '|' + m[2].length] = groups[m[1] + '|' + m[2].length] || new Set()).add(parseInt(m[2], 10));
+  });
+  const gaps = [];
+  Object.keys(groups).forEach(k => {
+    const [pre, len] = k.split('|'), nums = [...groups[k]].sort((a, b) => a - b);
+    const fmt = v => pre + String(v).padStart(+len, '0');
+    for(let i = 1; i < nums.length; i++){
+      if(nums[i] - nums[i - 1] > 1){
+        const a = nums[i - 1] + 1, b = nums[i] - 1;
+        gaps.push(a === b ? fmt(a) : fmt(a) + ' to ' + fmt(b));
+      }
+    }
+  });
+  if(gaps.length) out.push({ ok: false, text: 'No drawing found for ' + gaps.join(', ') });
+  const pagesOf = {};
+  sum.list.forEach(c => { (pagesOf[c.mark] = pagesOf[c.mark] || []).push(c.page); });
+  const dups = Object.keys(pagesOf).filter(m => pagesOf[m].length > 1);
+  if(dups.length) out.push({ ok: false, text: 'On more than one page: ' + dups.map(m => m + ' (pages ' + pagesOf[m].join(', ') + ')').join(', ') });
+  const sharedPages = {};
+  sum.list.filter(c => c.shared).forEach(c => { (sharedPages[c.page] = sharedPages[c.page] || []).push(c.mark + (c.qty > 1 ? ' ×' + c.qty : '')); });
+  Object.keys(sharedPages).forEach(pg => out.push({ ok: true, text: 'Page ' + pg + ' is ' + sharedPages[pg].length + ' cassettes: ' + sharedPages[pg].join(', ') }));
+  [...new Set(sum.list.filter(c => c.note).map(c => 'Page ' + c.page + ': ' + c.note))].forEach(t => out.push({ ok: false, text: t }));
+  return out;
 }
 
 /* Cassette label, 100 x 150 mm portrait: the purlin labels' black bar with
@@ -6056,6 +6147,7 @@ function confirmPrintAll(job, sum){
         : Store.getPrintMethod() === 'network' ? 'network printer at ' + escapeHtml(Store.getPrinterIp() || '(no IP set)') + '.'
         : 'Bluetooth' + (Printer.connected() ? ' to ' + escapeHtml(Printer.name()) : '') + '.') +
       '<div class="marks">' + escapeHtml(marks) + '</div>' +
+      labelChecks(sum, job).map(c => '<div class="lchk ' + (c.ok ? 'ok' : 'bad') + '">' + (c.ok ? '&#10003; ' : '&#9888; ') + escapeHtml(c.text) + '</div>').join('') +
       (sum.unread.length ? '<div class="warn">' + sum.unread.length + ' page' + (sum.unread.length === 1 ? '' : 's') +
         ' couldn’t be read and won’t get a label: ' +
         escapeHtml(sum.unread.map(u => 'page ' + u.page).join(', ')) + '</div>' : '') +

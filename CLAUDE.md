@@ -124,6 +124,20 @@ Three layouts seen so far, all in `samples/`:
   MEMBERS TOTAL is one cassette's weight (`membersTotalWeight`, shared with
   the FRAMECAD strategy), so the page weight is that times QTY.
 
+- **Several cassettes on one drawing**: "MARK:" with a list under it,
+  `CA1004 (1x)`, `CA1005 (1x)`, `CA1006 (1x)` (F1 pages 5 and 12; E1
+  page 17 is twelve, CA1016 to CA1027, indented 20pt from "MARK:").
+  `readMarkList` reads lines under MARK: (or run on after it) and
+  `strategyCassetteMarkQty` sets `marks` on the page; the page's mark reads
+  "CA1004 / CA1005 / CA1006" and its qty is their total. The MEMBERS TOTAL
+  is one cassette's weight. Labels: one run per listed mark.
+- **Checks before printing** (`labelChecks`, on the confirm sheet): the
+  label total against Smartsheet's C_No. Of Cassettes, gaps in the mark
+  numbers, a mark on two pages, which pages are several cassettes, and a
+  QTY: that disagrees with the list. Warnings, not stops: that column is
+  typed by hand. Before the mark lists were read, E1 printed 28 labels and
+  the gap check would have shown CA1017 to CA1027 missing.
+
 `test/parsers.mjs` pins known answers per sample (`EXPECT`) and fails any
 FRAMECAD cassette page under 50 kg, which is what a misread member count looks
 like.

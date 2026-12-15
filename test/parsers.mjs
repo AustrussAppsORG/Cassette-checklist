@@ -59,7 +59,7 @@ function loadParsers(){
              annotateCutListPdf, annotateDrawingsPdf, classifyAttachments, extractTags,
              markupKeywords, parseMarkupKeywords,
              cassetteLabelList, cassetteLabelLayout, cassetteLabelZpl, cassetteBatchZpl, labelJob, drawingRef, rotateLayout,
-             normalisePrinterHost, printerPostUrl, shiftZpl, testLabelZpl };`);
+             normalisePrinterHost, printerPostUrl, shiftZpl, testLabelZpl, labelChecks };`);
   return fn(...Object.values(ctx));
 }
 
@@ -71,9 +71,12 @@ const bytes = f => new Uint8Array(fs.readFileSync(f));
 // the title block, whose SR118 label used to be read as the mark. D1 prints
 // real quantities in its MARK/QTY table (C113 is 11 off one drawing).
 const EXPECT = {
-  '25411-LGS-E1-270 [C] BUILDING E - PRODUCTION - CASSETTES.pdf': [[1, 'CA1000', 1], [15, 'CA1014', 1]],
+  // Page 17 is twelve cassettes, CA1016 to CA1027, listed under a "MARK:"
+  // 20pt to the right of the list.
+  '25411-LGS-E1-270 [C] BUILDING E - PRODUCTION - CASSETTES.pdf': [[1, 'CA1000', 1], [15, 'CA1014', 1], [17, 'CA1016 / CA1017 / CA1018 / CA1019 / CA1020 / CA1021 / CA1022 / CA1023 / CA1024 / CA1025 / CA1026 / CA1027', 12], [28, 'CA1038', 1]],
   '25363-LGS-D1-270 [A] ZONE D1 - Cassettes.pdf': [[1, 'C100', 1], [2, 'C101', 5], [14, 'C113', 11]],
-  '25411-LGS-F1-270 [B] ZONE F1 - PRODUCTION - CASSETTES.pdf': [[1, 'CA1000', 1]],
+  // Pages 5 and 12 are three cassettes each: "MARK:" then CA1004 (1x)...
+  '25411-LGS-F1-270 [B] ZONE F1 - PRODUCTION - CASSETTES.pdf': [[1, 'CA1000', 1], [5, 'CA1004 / CA1005 / CA1006', 3], [12, 'CA1013 / CA1014 / CA1015', 3]],
   '25403-LGS-A1-270 [B] ZONE A1 - PRODUCTION - C250 CASSETTES.pdf': [[1, 'CA1000', 1]],
   // MARK: / QTY: top left, title block copied from a wall template.
   '24438-LGS-V1-270 [B] ZONE V1 - PRODUCTION - C250 Cassettes.pdf': [[1, 'CA1000', 1], [2, 'CA1001', 7], [7, 'CA1006', 10]]
@@ -225,7 +228,7 @@ for(const f of files){
   const cfg = { widthMm: 100, heightMm: 150, dpi: 203 };
   const job = api.labelJob({ zone: '25363 - Calderwood - D1', workOrderId: 'W-14587',
     permalink: 'https://app.smartsheet.com/sheets/8417646009601924?rowId=1426283039555460' });
-  const want = { 'D1 - Cassettes': [21, 43], 'BUILDING E': [28, 28], 'ZONE F1': [20, 20], 'ZONE A1': [30, 30], 'ZONE V1': [8, 31] };
+  const want = { 'D1 - Cassettes': [21, 43], 'BUILDING E': [39, 39], 'ZONE F1': [24, 24], 'ZONE A1': [30, 30], 'ZONE V1': [8, 31] };
   for(const f of files.filter(n => !api.CONFIG.CUTLIST_NAME_RE.test(n))){
     const key = Object.keys(want).find(k => f.includes(k));
     if(!key) continue;
@@ -234,6 +237,20 @@ for(const f of files){
     console.log('  ' + api.drawingRef(f) + ': ' + sum.list.length + ' marks, ' + sum.labels + ' labels');
     if(sum.list.length !== want[key][0] || sum.labels !== want[key][1])
       fail(f + ': expected ' + want[key][0] + ' marks / ' + want[key][1] + ' labels');
+    // What the confirm sheet will say. Smartsheet's counts as of Dec 2026.
+    const ssCount = { 'D1 - Cassettes': 21, 'BUILDING E': 42, 'ZONE F1': 24, 'ZONE A1': 30, 'ZONE V1': 8 }[key];
+    const checks = api.labelChecks(sum, { cassetteCount: ssCount });
+    checks.forEach(c => console.log('    ' + (c.ok ? 'ok ' : '!! ') + c.text));
+    const wantChecks = {
+      'ZONE F1': ['ok Matches Smartsheet: 24 cassettes', 'ok Page 5 is 3 cassettes: CA1004, CA1005, CA1006', 'ok Page 12 is 3 cassettes: CA1013, CA1014, CA1015'],
+      'BUILDING E': ['!! Smartsheet says 42 cassettes, the drawings add up to 39',
+        'ok Page 17 is 12 cassettes: CA1016, CA1017, CA1018, CA1019, CA1020, CA1021, CA1022, CA1023, CA1024, CA1025, CA1026, CA1027']
+    }[key];
+    if(wantChecks && JSON.stringify(checks.map(c => (c.ok ? 'ok ' : '!! ') + c.text)) !== JSON.stringify(wantChecks)) fail(key + ': checks not as expected');
+    if(key === 'ZONE F1'){
+      const ca1005 = sum.list.find(c => c.mark === 'CA1005');
+      if(!ca1005 || ca1005.page !== 5 || ca1005.qty !== 1 || ca1005.weightKg !== 264.6) fail('CA1005 (page 5, second of three) not labelled 1 off at 264.6 kg');
+    }
     // Each label carries one cassette's weight, not the mark's total.
     const ca1001 = key === 'ZONE V1' && sum.list.find(c => c.mark === 'CA1001');
     if(ca1001 && ca1001.weightKg !== 194.7) fail('CA1001 label weight ' + ca1001.weightKg + ', not 194.7 kg each');
@@ -293,6 +310,13 @@ for(const f of files){
     if(zm !== '^XA^PW799^FO0,0^FS^FO160,0^FS^XZ') fail('negative shift gave ' + zm);
     const t = api.testLabelZpl({ widthMm: 100, heightMm: 150, dpi: 203, shiftMm: 0 });
     if((t.match(/\^GB/g) || []).length !== 12) fail('test label ruler: expected 11 ticks and the box');
+  }
+  {
+    // The other checks, on made-up lists.
+    const list = [{ mark: 'CA1000', qty: 1, page: 1 }, { mark: 'CA1002', qty: 1, page: 2 }, { mark: 'CA1002', qty: 1, page: 3 }, { mark: 'CA1003', qty: 2, page: 4, note: 'QTY 3 on the sheet, but the marks listed add up to 2' }];
+    const got = api.labelChecks({ list, labels: 5 }, {}).map(c => c.text);
+    const want = ['No drawing found for CA1001', 'On more than one page: CA1002 (pages 2, 3)', 'Page 4: QTY 3 on the sheet, but the marks listed add up to 2'];
+    if(JSON.stringify(got) !== JSON.stringify(want)) fail('labelChecks gave ' + JSON.stringify(got));
   }
   const d = api.drawingRef('25411-LGS-E1-270 [C] BUILDING E - PRODUCTION - CASSETTES.pdf');
   if(d !== 'LGS-E1-270 [C]') fail('drawingRef gave ' + d);
