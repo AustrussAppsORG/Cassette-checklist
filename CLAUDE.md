@@ -131,6 +131,10 @@ Three layouts seen so far, all in `samples/`:
   `strategyCassetteMarkQty` sets `marks` on the page; the page's mark reads
   "CA1004 / CA1005 / CA1006" and its qty is their total. The MEMBERS TOTAL
   is one cassette's weight. Labels: one run per listed mark.
+- **Pick which labels** on the confirm sheet: a row per mark, all ticked
+  to start; tap to leave one out, -/+ for fewer of a mark that's several
+  off, All / None. The chosen count goes as `copies` (`^PQ`); the label
+  still prints the mark's real QTY.
 - **Checks before printing** (`labelChecks`, on the confirm sheet): the
   label total against Smartsheet's C_No. Of Cassettes, gaps in the mark
   numbers, a mark on two pages, which pages are several cassettes, and a

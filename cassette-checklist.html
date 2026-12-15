@@ -2962,6 +2962,20 @@ var qrcode = function() {
   #labelsBar .btn{flex:1;min-height:56px;font-size:16px;}
   .label-summary{font-size:14px;line-height:1.5;margin-bottom:12px;}
   .label-summary .marks{font-size:13px;color:var(--muted);margin-top:6px;word-break:break-word;}
+  /* Stays in reach at the bottom of a long list of marks. */
+  #btnConfirmPrintAll{position:sticky;bottom:8px;box-shadow:0 -6px 16px rgba(0,0,0,.12);}
+  .lsel-bar{display:flex;align-items:center;gap:8px;margin:4px 0 8px;}
+  .lsel-bar span{flex:1;font-weight:800;font-size:15px;}
+  .lsel-bar button{min-height:44px;padding:0 18px;border:2px solid var(--line);border-radius:12px;background:#fff;font-size:15px;font-weight:700;color:var(--text);}
+  #lselRows{margin-bottom:12px;}
+  .lsel-row{display:flex;align-items:center;gap:10px;min-height:var(--tap);padding:4px 10px;border-bottom:1px solid var(--line);cursor:pointer;user-select:none;}
+  .lsel-tick{width:30px;height:30px;flex:none;border-radius:8px;background:var(--orange);color:#fff;font-weight:900;display:flex;align-items:center;justify-content:center;}
+  .lsel-mark{font-weight:800;font-size:17px;}
+  .lsel-page{flex:1;color:var(--muted);font-size:13px;}
+  .lsel-n{min-width:56px;text-align:center;font-weight:700;font-size:14px;}
+  .lsel-step{width:48px;height:44px;flex:none;border:2px solid var(--line);border-radius:10px;background:#fff;font-size:22px;font-weight:800;color:var(--text);}
+  .lsel-row.off .lsel-tick{background:transparent;border:2px solid var(--line);color:transparent;}
+  .lsel-row.off .lsel-mark,.lsel-row.off .lsel-n{color:var(--muted);text-decoration:line-through;}
   .label-summary .lchk{margin-top:6px;font-weight:700;}
   .label-summary .lchk.ok{color:#2F7A5C;}
   .label-summary .lchk.bad{color:var(--bad);}
@@ -4527,9 +4541,11 @@ function rotateLayout(L){
 }
 // ZPL for one mark: the label once, printed qty times (^PQ), so a mark that's
 // 11 off is one short send, not eleven.
+// copies, when set, is how many to print this time (some picked on the
+// confirm sheet); the label itself still says the mark's real QTY.
 function cassetteLabelZpl(c, job, cfg){
   const L = cassetteLabelLayout(c, job, cfg);
-  return shiftZpl(layoutZpl(cfg.heightMm > cfg.widthMm ? rotateLayout(L) : L), cfg).replace(/\^XZ$/, '^PQ' + c.qty + '^XZ');
+  return shiftZpl(layoutZpl(cfg.heightMm > cfg.widthMm ? rotateLayout(L) : L), cfg).replace(/\^XZ$/, '^PQ' + (c.copies || c.qty) + '^XZ');
 }
 /* A whole zone in one go. The logo bitmap is the same on every label, so it's
    stored on the printer once (~DG) and recalled (^XG) instead of being sent
@@ -6137,7 +6153,11 @@ function confirmPrintAll(job, sum){
   document.getElementById('modalSearchInput').style.display = 'none';
   const listEl = document.getElementById('modalList');
   listEl.className = '';
-  const marks = sum.list.map(c => c.mark + (c.qty > 1 ? ' ×' + c.qty : '')).join(', ');
+  // Which labels to print: all of them to start with. Tap a mark to leave
+  // it out; marks with more than one off can print fewer (a reprint of a
+  // damaged label, or part of a zone).
+  const pick = sum.list.map(c => c.qty);
+  const picked = () => pick.reduce((a, n) => a + n, 0);
   listEl.innerHTML =
     '<div class="label-summary">' +
       '<b>' + sum.labels + ' label' + (sum.labels === 1 ? '' : 's') + '</b> for <b>' + sum.list.length + ' mark' + (sum.list.length === 1 ? '' : 's') + '</b>, ' +
@@ -6146,31 +6166,68 @@ function confirmPrintAll(job, sum){
       (Store.getPrintMethod() === 'dialog' ? 'Android print dialog.'
         : Store.getPrintMethod() === 'network' ? 'network printer at ' + escapeHtml(Store.getPrinterIp() || '(no IP set)') + '.'
         : 'Bluetooth' + (Printer.connected() ? ' to ' + escapeHtml(Printer.name()) : '') + '.') +
-      '<div class="marks">' + escapeHtml(marks) + '</div>' +
       labelChecks(sum, job).map(c => '<div class="lchk ' + (c.ok ? 'ok' : 'bad') + '">' + (c.ok ? '&#10003; ' : '&#9888; ') + escapeHtml(c.text) + '</div>').join('') +
       (sum.unread.length ? '<div class="warn">' + sum.unread.length + ' page' + (sum.unread.length === 1 ? '' : 's') +
         ' couldn’t be read and won’t get a label: ' +
         escapeHtml(sum.unread.map(u => 'page ' + u.page).join(', ')) + '</div>' : '') +
     '</div>';
+  const bar = document.createElement('div');
+  bar.className = 'lsel-bar';
+  bar.innerHTML = '<span id="lselCount"></span><button id="btnLselAll">All</button><button id="btnLselNone">None</button>';
+  listEl.appendChild(bar);
+  const rows = document.createElement('div');
+  rows.id = 'lselRows';
+  listEl.appendChild(rows);
   const go = document.createElement('button');
   go.className = 'btn';
   go.id = 'btnConfirmPrintAll';
-  go.textContent = 'Print ' + sum.labels + ' label' + (sum.labels === 1 ? '' : 's');
+  const refresh = () => {
+    rows.querySelectorAll('.lsel-row').forEach((r, i) => {
+      r.classList.toggle('off', !pick[i]);
+      const n = r.querySelector('.lsel-n');
+      if(n) n.textContent = pick[i] + ' of ' + sum.list[i].qty;
+    });
+    const n = picked();
+    document.getElementById('lselCount').textContent = n === sum.labels ? 'All ' + n + ' labels' : n + ' of ' + sum.labels + ' labels';
+    go.textContent = n ? 'Print ' + n + ' label' + (n === 1 ? '' : 's') : 'Pick some labels';
+    go.disabled = !n;
+  };
+  sum.list.forEach((c, i) => {
+    const r = document.createElement('div');
+    r.className = 'lsel-row';
+    r.innerHTML = '<span class="lsel-tick">&#10003;</span><span class="lsel-mark">' + escapeHtml(c.mark) + '</span>' +
+      '<span class="lsel-page">page ' + c.page + '</span>' +
+      (c.qty > 1 ? '<button class="lsel-step" data-d="-1" aria-label="One fewer">&minus;</button><span class="lsel-n"></span>' +
+                   '<button class="lsel-step" data-d="1" aria-label="One more">+</button>' : '');
+    r.addEventListener('click', e => {
+      const step = e.target.closest('.lsel-step');
+      if(step) pick[i] = Math.max(0, Math.min(c.qty, pick[i] + parseInt(step.dataset.d, 10)));
+      else pick[i] = pick[i] ? 0 : c.qty;
+      refresh();
+    });
+    rows.appendChild(r);
+  });
+  bar.querySelector('#btnLselAll').addEventListener('click', () => { sum.list.forEach((c, i) => { pick[i] = c.qty; }); refresh(); });
+  bar.querySelector('#btnLselNone').addEventListener('click', () => { pick.fill(0); refresh(); });
   // This tap is the user gesture Chrome needs if the printer picker has to open.
   go.addEventListener('click', async () => {
+    const chosen = sum.list.map((c, i) => Object.assign({}, c, { copies: pick[i] })).filter(c => c.copies);
+    const n = picked();
+    if(!n) return;
     closeModal();
     const lj = labelJob(job);
     const ok = await printLabels(
-      cassetteBatchZpl(sum.list, lj, cfg),
-      () => sum.list.map(c => {
+      cassetteBatchZpl(chosen, lj, cfg),
+      () => chosen.map(c => {
         const page = layoutHtml(cassetteLabelLayout(c, lj, cfg), landscapeCfg(cfg), qrLib());
-        return new Array(c.qty).fill(page).join('');
+        return new Array(c.copies).fill(page).join('');
       }).join(''),
-      (i, n) => toast('Sending labels to the printer: ' + Math.round(100 * i / n) + '%')
+      (i, k) => toast('Sending labels to the printer: ' + Math.round(100 * i / k) + '%')
     );
-    if(ok && Store.getPrintMethod() !== 'dialog') toast(sum.labels + ' label' + (sum.labels === 1 ? '' : 's') + ' sent', 'ok');
+    if(ok && Store.getPrintMethod() !== 'dialog') toast(n + ' label' + (n === 1 ? '' : 's') + ' sent', 'ok');
   });
   listEl.appendChild(go);
+  refresh();
   document.getElementById('modalOverlay').classList.add('show');
 }
 

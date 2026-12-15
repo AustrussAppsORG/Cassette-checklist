@@ -133,6 +133,39 @@ w.localStorage.removeItem('csc_label_cfg');
   w.eval('updatePrinterUi()');
 }
 
+{
+  console.log('\npick which labels to print');
+  const calls = [];
+  const prevFetch = w.fetch;
+  w.fetch = async (url, opts) => { calls.push(opts.body); return { ok: false, status: 0, type: 'opaque' }; };
+  w.Store.setPrintMethod('network'); w.Store.setPrinterIp('192.168.1.50');
+  w.eval(`confirmPrintAll({ zone: '25411 - The Ponds - F1', workOrderId: 'W-14553', cassetteCount: 4 },
+    { labels: 4, unread: [], list: [
+      { mark: 'CA1000', qty: 1, page: 1, weightKg: 300 },
+      { mark: 'CA1001', qty: 3, page: 2, weightKg: 200 } ] })`);
+  const rows = d.querySelectorAll('.lsel-row');
+  check('a row per mark, all picked', [rows.length, d.getElementById('btnConfirmPrintAll').textContent, d.getElementById('lselCount').textContent],
+    [2, 'Print 4 labels', 'All 4 labels']);
+  rows[0].querySelector('.lsel-mark').click();
+  rows[1].querySelector('.lsel-step[data-d="-1"]').click();
+  check('tap a mark to leave it out, - to print fewer',
+    [rows[0].classList.contains('off'), rows[1].querySelector('.lsel-n').textContent, d.getElementById('btnConfirmPrintAll').textContent],
+    [true, '2 of 3', 'Print 2 labels']);
+  d.getElementById('btnLselNone').click();
+  check('None leaves nothing to print', [d.getElementById('btnConfirmPrintAll').disabled, d.getElementById('btnConfirmPrintAll').textContent], [true, 'Pick some labels']);
+  d.getElementById('btnLselAll').click();
+  rows[0].click();
+  rows[1].querySelector('.lsel-step[data-d="-1"]').click();
+  d.getElementById('btnConfirmPrintAll').click();
+  await new Promise(r => setTimeout(r, 20));
+  const body = calls[0] || '';
+  check('only the picked labels go: CA1001 twice, still marked QTY 3',
+    [body.includes('CA1000'), (body.match(/\^PQ(\d+)/g) || []), body.includes('QTY 3 OFF')], [false, ['^PQ2'], true]);
+  w.fetch = prevFetch;
+  w.Store.setPrintMethod('bluetooth');
+  w.eval('updatePrinterUi()');
+}
+
 /* --------------------------------------------------------------- job list */
 console.log('\njob list + search');
 w.eval(`
