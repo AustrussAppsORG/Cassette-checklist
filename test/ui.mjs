@@ -78,7 +78,16 @@ check('setup screen shown when unconfigured', d.getElementById('screen-setup').c
 /* ------------------------------------------------------ label printer */
 console.log('\nlabel printer');
 check('print-all button wired on the Files screen', !!d.querySelector('#screen-files #btnPrintLabels'), true);
-check('labels default to 100 x 150 mm', w.eval('JSON.stringify(Store.getLabelCfg())'), '{"widthMm":100,"heightMm":150,"dpi":203}');
+check('labels default to 100 x 150 mm', w.eval('JSON.stringify(Store.getLabelCfg())'), '{"widthMm":100,"heightMm":150,"dpi":203,"shiftMm":10}');
+w.localStorage.setItem('csc_label_cfg', '{"widthMm":100,"heightMm":150,"dpi":203}');
+check('settings saved before the shift existed get the 10 mm too', w.eval('Store.getLabelCfg().shiftMm'), 10);
+w.localStorage.removeItem('csc_label_cfg');
+w.eval('fillPrinterSettings()');
+d.getElementById('btnShiftLess').click(); d.getElementById('btnShiftLess').click();
+check('- button steps the shift by 1 mm and saves it', w.eval('Store.getLabelCfg().shiftMm'), 8);
+d.getElementById('labelShift').value = '-3.3'; d.getElementById('labelShift').dispatchEvent(new w.Event('change'));
+check('typed shift rounds to 0.5 mm', w.eval('Store.getLabelCfg().shiftMm'), -3.5);
+w.localStorage.removeItem('csc_label_cfg');
 {
   // Purlin Queue is served from the same origin, so Chrome remembers its
   // printer for this app too. Reconnecting must only ever take ours.

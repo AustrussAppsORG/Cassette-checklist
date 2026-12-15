@@ -2862,6 +2862,9 @@ var qrcode = function() {
   }
   #jobSearchInput:focus{border-color:var(--orange);outline:none;}
   /* Current / Completed, under the search bar. */
+  .shift-row{display:flex;gap:8px;align-items:center;}
+  .shift-row .btn{width:var(--tap);flex:none;font-size:24px;padding:0;}
+  .shift-row input{flex:1;min-height:var(--tap);border:2px solid var(--line);border-radius:12px;padding:0 14px;font-size:18px;font-weight:700;text-align:center;}
   #jobTabs{display:flex;gap:6px;margin-bottom:12px;background:var(--charcoal);border-radius:14px;padding:5px;}
   #jobTabs button{
     flex:1;min-height:var(--tap);border:none;border-radius:10px;background:transparent;
@@ -3153,6 +3156,13 @@ var qrcode = function() {
               <select id="labelDpi"><option value="203">203</option><option value="300">300</option><option value="600">600</option></select>
             </div>
           </div>
+          <label class="field-label" style="margin-top:14px;">Shift across (mm)</label>
+          <div class="shift-row">
+            <button class="btn secondary" id="btnShiftLess" aria-label="Shift left 1 mm">&minus;</button>
+            <input type="number" id="labelShift" step="0.5" min="-30" max="30" inputmode="decimal">
+            <button class="btn secondary" id="btnShiftMore" aria-label="Shift right 1 mm">+</button>
+          </div>
+          <p class="sub" style="margin-top:8px;">Moves the print across the 100 mm side. Print a test label: + moves it right as you read the test label, &minus; moves it left. The ruler along its top shows how far off it is: its 0 tick should sit on the label's left edge.</p>
         </div>
         <div class="card">
           <h2>First-time Bluetooth setup</h2>
@@ -3293,9 +3303,9 @@ const Store = {
   getLabelCfg(){
     try{
       const c = JSON.parse(localStorage.getItem('csc_label_cfg') || 'null');
-      if(c && c.widthMm && c.heightMm) return c;
+      if(c && c.widthMm && c.heightMm) return Object.assign({ shiftMm: LABEL_SHIFT_DEFAULT }, c);
     }catch(e){}
-    return { widthMm: 100, heightMm: 150, dpi: 203 };
+    return { widthMm: 100, heightMm: 150, dpi: 203, shiftMm: LABEL_SHIFT_DEFAULT };
   },
   setLabelCfg(c){ localStorage.setItem('csc_label_cfg', JSON.stringify(c)); },
   getPrintMethod(){
@@ -4237,11 +4247,39 @@ function layoutHtml(L, cfg, qrFactory){
 function testLabelZpl(cfg){
   const { w, h, s } = labelDots(cfg);
   const m = Math.round(LABEL_MARGIN * s);
-  return '^XA^CI28^PW' + w + '^LL' + h + '^LH0,0' +
-    '^FO' + m + ',' + m + '^GB' + (w - 2 * m) + ',' + (h - 2 * m) + ',' + Math.round(4 * s) + '^FS' +
+  const dpmm = 8 * s;
+  // A ruler across the top, a tick every 10 mm from the left edge of the
+  // print, numbered in cm. If the "0" tick isn't on the label's left edge,
+  // the gap (or how much is cut off) is what Shift across needs.
+  let ruler = '';
+  for(let cm = 0; cm * 10 <= cfg.widthMm; cm++){
+    const x = Math.min(w - Math.round(3 * s), Math.round(cm * 10 * dpmm));
+    ruler += '^FO' + x + ',0^GB' + Math.round(3 * s) + ',' + Math.round((cm % 5 ? 28 : 44) * s) + ',' + Math.round(3 * s) + '^FS';
+    if(cm && cm * 10 < cfg.widthMm) ruler += '^FO' + (x - Math.round(12 * s)) + ',' + Math.round(48 * s) + '^A0N,' + Math.round(26 * s) + ',' + Math.round(26 * s) + '^FB' + Math.round(24 * s) + ',1,0,C^FD' + cm + '^FS';
+  }
+  return shiftZpl('^XA^CI28^PW' + w + '^LL' + h + '^LH0,0' + ruler +
+    '^FO' + m + ',' + Math.round(90 * s) + '^GB' + (w - 2 * m) + ',' + (h - Math.round(90 * s) - m) + ',' + Math.round(4 * s) + '^FS' +
     '^FO' + m + ',' + Math.round(h / 2 - 40 * s) + '^A0N,' + Math.round(60 * s) + ',' + Math.round(60 * s) + '^FB' + (w - 2 * m) + ',1,0,C^FDCASSETTE CHECKLIST^FS' +
     '^FO' + m + ',' + Math.round(h / 2 + 30 * s) + '^A0N,' + Math.round(28 * s) + ',' + Math.round(28 * s) + '^FB' + (w - 2 * m) + ',1,0,C^FDTest label ' +
-    cfg.widthMm + ' x ' + cfg.heightMm + ' mm, ' + cfg.dpi + ' dpi^FS^XZ';
+    cfg.widthMm + ' x ' + cfg.heightMm + ' mm, ' + cfg.dpi + ' dpi^FS' +
+    '^FO' + m + ',' + Math.round(h / 2 + 70 * s) + '^A0N,' + Math.round(28 * s) + ',' + Math.round(28 * s) + '^FB' + (w - 2 * m) + ',1,0,C^FDShift across ' +
+    (cfg.shiftMm || 0) + ' mm^FS^XZ', cfg);
+}
+
+/* Shift across: the bay's first prints (Dec 2026) came out about 10 mm off
+   along the 100 mm side, so everything can be moved across the stock.
+   Positive moves the print right as you read the test label (towards the
+   printer's higher dot numbers), negative left. Done here, on every ^FO,
+   rather than with ^LS or ^LH: ^LS is stored in the printer's settings and
+   ^LH can't go negative. The print width grows by the shift so nothing on
+   the far side is cut off; anything past the printhead is lost, which the
+   test label's ruler shows. */
+const LABEL_SHIFT_DEFAULT = 10;
+function shiftZpl(zpl, cfg){
+  const dots = Math.round((cfg.shiftMm || 0) * (cfg.dpi || 203) / 25.4);
+  if(!dots) return zpl;
+  return zpl.replace(/\^FO(\d+),/g, (_, x) => '^FO' + Math.max(0, +x + dots) + ',')
+            .replace(/\^PW(\d+)/, (_, w) => '^PW' + (+w + Math.max(0, dots)));
 }
 
 // "25411 - The Ponds - E1" -> job number, job name, zone (as purlin-queue).
@@ -4388,7 +4426,7 @@ function rotateLayout(L){
 // 11 off is one short send, not eleven.
 function cassetteLabelZpl(c, job, cfg){
   const L = cassetteLabelLayout(c, job, cfg);
-  return layoutZpl(cfg.heightMm > cfg.widthMm ? rotateLayout(L) : L).replace(/\^XZ$/, '^PQ' + c.qty + '^XZ');
+  return shiftZpl(layoutZpl(cfg.heightMm > cfg.widthMm ? rotateLayout(L) : L), cfg).replace(/\^XZ$/, '^PQ' + c.qty + '^XZ');
 }
 /* A whole zone in one go. The logo bitmap is the same on every label, so it's
    stored on the printer once (~DG) and recalled (^XG) instead of being sent
@@ -6049,6 +6087,7 @@ function fillPrinterSettings(){
   document.getElementById('labelW').value = cfg.widthMm;
   document.getElementById('labelH').value = cfg.heightMm;
   document.getElementById('labelDpi').value = String(cfg.dpi);
+  document.getElementById('labelShift').value = cfg.shiftMm;
   document.getElementById('printMethod').value = Store.getPrintMethod();
   document.getElementById('printerIpInput').value = Store.getPrinterIp();
   updatePrinterUi();
@@ -6071,10 +6110,19 @@ document.getElementById('btnTestPrint').addEventListener('click', async () => {
   if(ok && Store.getPrintMethod() !== 'dialog') toast('Test label sent', 'ok');
 });
 document.getElementById('printMethod').addEventListener('change', e => { Store.setPrintMethod(e.target.value); updatePrinterUi(); });
-['labelW', 'labelH', 'labelDpi'].forEach(id => document.getElementById(id).addEventListener('change', () => {
+function saveLabelCfg(){
   const w = parseFloat(document.getElementById('labelW').value), h = parseFloat(document.getElementById('labelH').value);
   const dpi = parseInt(document.getElementById('labelDpi').value, 10);
-  if(w >= 50 && h >= 50) Store.setLabelCfg({ widthMm: w, heightMm: h, dpi });
+  let shift = parseFloat(document.getElementById('labelShift').value);
+  shift = isNaN(shift) ? 0 : Math.max(-30, Math.min(30, Math.round(shift * 2) / 2));
+  document.getElementById('labelShift').value = shift;
+  if(w >= 50 && h >= 50) Store.setLabelCfg({ widthMm: w, heightMm: h, dpi, shiftMm: shift });
+}
+['labelW', 'labelH', 'labelDpi', 'labelShift'].forEach(id => document.getElementById(id).addEventListener('change', saveLabelCfg));
+[['btnShiftLess', -1], ['btnShiftMore', 1]].forEach(([id, d]) => document.getElementById(id).addEventListener('click', () => {
+  const el = document.getElementById('labelShift');
+  el.value = (parseFloat(el.value) || 0) + d;
+  saveLabelCfg();
 }));
 
 function boot(){

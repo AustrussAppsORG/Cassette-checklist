@@ -154,6 +154,13 @@ labels (`^PQ11`, sent once).
   real print ever comes out shifted, that's the place to look.
 - The mark and weight are sized to 80 to 85% of their width: `fitFont` is
   tuned to the Zebra's condensed font 0, and the print dialog's Arial is wider.
+- **Shift across** (Settings, Label size; `shiftMm` in `csc_label_cfg`,
+  default 10 mm). The first real prints came out about 1 cm off along the
+  100 mm side. `shiftZpl` moves every `^FO` by that many dots and widens
+  `^PW` to match, rather than using `^LS` (stored in the printer, so it would
+  leak into other apps' labels) or `^LH` (can't go negative). The test label
+  has a ruler across the top, a tick every 10 mm numbered in cm, so one test
+  print shows how far off it still is. + is right as you read the test label.
 - A whole zone goes as one batch (`cassetteBatchZpl`): the logo bitmap is
   stored on the printer once (`~DGR:CSCLOGO.GRF`) and recalled with `^XG` on
   every label. That keeps a zone to roughly 20 to 35 KB over Bluetooth.

@@ -59,7 +59,7 @@ function loadParsers(){
              annotateCutListPdf, annotateDrawingsPdf, classifyAttachments, extractTags,
              markupKeywords, parseMarkupKeywords,
              cassetteLabelList, cassetteLabelLayout, cassetteLabelZpl, cassetteBatchZpl, labelJob, drawingRef, rotateLayout,
-             normalisePrinterHost, printerPostUrl };`);
+             normalisePrinterHost, printerPostUrl, shiftZpl, testLabelZpl };`);
   return fn(...Object.values(ctx));
 }
 
@@ -280,6 +280,18 @@ for(const f of files){
    ['', '']].forEach(([typed, url]) => {
     if(api.printerPostUrl(typed) !== url) fail('printer address "' + typed + '" gave ' + api.printerPostUrl(typed) + ', not ' + url);
   });
+  // Shift across: every ^FO moves, the print width grows to keep the far side.
+  {
+    const z0 = api.cassetteLabelZpl({ mark: 'CA1014', qty: 1, weightKg: 378.7 }, job, cfg);
+    const z10 = api.cassetteLabelZpl({ mark: 'CA1014', qty: 1, weightKg: 378.7 }, job, Object.assign({}, cfg, { shiftMm: 10 }));
+    const xs = z => [...z.matchAll(/\^FO(\d+),/g)].map(m => +m[1]);
+    if(!z10.includes('^PW879^LL1199')) fail('10 mm shift: print width not widened to 879 dots');
+    if(xs(z10).some((x, i) => x !== xs(z0)[i] + 80)) fail('10 mm shift: not every field moved 80 dots');
+    const zm = api.shiftZpl('^XA^PW799^FO24,0^FS^FO200,0^FS^XZ', { shiftMm: -5, dpi: 203 });
+    if(zm !== '^XA^PW799^FO0,0^FS^FO160,0^FS^XZ') fail('negative shift gave ' + zm);
+    const t = api.testLabelZpl({ widthMm: 100, heightMm: 150, dpi: 203, shiftMm: 0 });
+    if((t.match(/\^GB/g) || []).length !== 12) fail('test label ruler: expected 11 ticks and the box');
+  }
   const d = api.drawingRef('25411-LGS-E1-270 [C] BUILDING E - PRODUCTION - CASSETTES.pdf');
   if(d !== 'LGS-E1-270 [C]') fail('drawingRef gave ' + d);
 }
