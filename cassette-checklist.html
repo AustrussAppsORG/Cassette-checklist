@@ -4189,7 +4189,7 @@ function layoutZpl(L){
     } else if(it.t === 'text'){
       // White on the black bar: ^FR prints the text in reverse. Only once,
       // a second reversed pass would cancel the first where they overlap.
-      const fd = '^A0' + (L.rot ? 'R' : 'N') + ',' + it.size + ',' + it.size + '^FB' + it.w + ',1,0,' + it.align + (it.inv ? '^FR' : '') + '^FD' + zplText(it.text) + '^FS';
+      const fd = '^A0' + (L.rot ? 'R' : 'N') + ',' + it.size + ',' + (it.sw || it.size) + '^FB' + it.w + ',1,0,' + it.align + (it.inv ? '^FR' : '') + '^FD' + zplText(it.text) + '^FS';
       // Twice, a couple of dots apart: font 0 is bold, this makes it bolder.
       (it.big || it.inv ? [0] : [0, bold]).forEach(o => { z += '^FO' + (it.x + (L.rot ? 0 : o)) + ',' + (it.y + (L.rot ? o : 0)) + fd; });
     } else if(it.t === 'qr'){
@@ -4223,6 +4223,14 @@ function layoutHtml(L, cfg, qrFactory){
         }
       });
       return '<svg class="hl-logo" style="' + at(it) + 'width:' + mm(it.w) + ';height:' + mm(it.h) + '" viewBox="0 0 ' + it.w + ' ' + it.h + '" shape-rendering="crispEdges"><path d="' + path + '" fill="#000"/></svg>';
+    }
+    if(it.t === 'text' && it.sw){
+      // Drawn narrower than tall (the cassette mark): squeeze the text
+      // sideways about its centre. 0.8 because Arial runs about a fifth
+      // wider than the Zebra's font 0, which sw is sized for.
+      const k = (0.8 * it.sw / it.size).toFixed(3);
+      return '<div style="' + at(it) + 'width:' + mm(it.w) + ';height:' + mm(it.size) + ';display:flex;justify-content:center;overflow:hidden;">' +
+        '<span style="flex:none;white-space:pre;font:900 ' + mm(it.size) + '/1 Arial,Helvetica,sans-serif;transform:scaleX(' + k + ');transform-origin:50% 0;">' + esc(it.text) + '</span></div>';
     }
     if(it.t === 'text'){
       return '<div style="' + at(it) + 'width:' + mm(it.w) + ';height:' + mm(it.size) +
@@ -4338,6 +4346,7 @@ function cassetteLabelList(files, parsedByName){
    fits (read from across the bay and from a crane), a rule, the details in
    two columns (weight, length, how many off, drawing, page), and along the
    bottom the work order with the QR (the job's Smartsheet row) on its right. */
+const CASSETTE_MARK_STRETCH = 1.45;   // how much taller than wide the mark may be drawn
 const CASSETTE_MARK_MAX = 440;   // dots at 203 dpi: 55 mm (most marks hit the width first)
 const CASSETTE_WEIGHT = 176;     // the weight: 22 mm
 const CASSETTE_QR_MAX = 168;     // 21 mm, bottom right
@@ -4392,11 +4401,14 @@ function cassetteLabelLayout(c, job, cfg){
   items.push({ t: 'rect', x: g.m, y: ruleY, w: inner, h: ruleH });
 
   // The mark: everything between the bar and the rule, as big as fits.
-  // fitFont is tuned to the Zebra's condensed font 0; the print dialog's
-  // Arial runs about a fifth wider, so leave that much slack.
+  // Width runs out long before height (a 6-character mark across 150 mm),
+  // so the mark is drawn taller than it is wide (sw, the character width,
+  // under size, the height): the bay asked for it bigger (Dec 2026). The
+  // height is the whole band; the width as much as fits in 95% of the label.
   const bandTop = barH + g.gap, bandH = Math.min(Math.round(CASSETTE_MARK_MAX * g.s), ruleY - g.gap - bandTop);
-  const markH = fitFont(c.mark, Math.round(inner * 0.8), bandH);
-  items.push({ t: 'text', x: g.m, y: bandTop + Math.round((ruleY - bandTop - markH) / 2), w: inner, size: markH, align: 'C', text: c.mark, big: true });
+  const markSw = Math.min(bandH, fitFont(c.mark, Math.round(inner * 0.95), bandH));
+  const markH = Math.min(bandH, Math.round(markSw * CASSETTE_MARK_STRETCH));
+  items.push({ t: 'text', x: g.m, y: bandTop + Math.round((ruleY - bandTop - markH) / 2), w: inner, size: markH, sw: markSw, align: 'C', text: c.mark, big: true });
   return { w: g.w, h: g.h, s: g.s, items };
 }
 /* A landscape layout turned a quarter turn clockwise to print on stock that

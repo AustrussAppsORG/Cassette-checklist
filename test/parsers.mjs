@@ -261,7 +261,9 @@ for(const f of files){
       const texts = L.items.filter(it => it.t === 'text').map(it => it.text);
       if(!texts.includes(c.mark)) fail(c.mark + ': mark missing');
       const markSize = L.items.find(it => it.text === c.mark).size;
-      if(markSize < 240) fail(c.mark + ': mark only ' + markSize + ' dots tall');
+      if(markSize < 380) fail(c.mark + ': mark only ' + markSize + ' dots tall');
+      const mk = L.items.find(it => it.text === c.mark);
+      if(mk.sw > mk.size || mk.sw * String(c.mark).length * 0.56 > L.w - 48) fail(c.mark + ': mark too wide for the label');
       if(c.weightKg && !texts.some(t => / KG$/.test(t))) fail(c.mark + ': weight missing');
       if(texts.some(t => /^(DWG|PAGE|WORK ORDER)$/.test(t) || t === job.workOrderId)) fail(c.mark + ': drawing, page or work order still on the label');
       const z = api.cassetteLabelZpl(c, job, cfg);

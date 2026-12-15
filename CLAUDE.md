@@ -152,7 +152,11 @@ labels (`^PQ11`, sent once).
   bitmap turned too). The print dialog gets the landscape layout and a
   150 x 100 mm page. ^FO on a rotated ^FB field is its box's top-left; if a
   real print ever comes out shifted, that's the place to look.
-- The mark and weight are sized to 80 to 85% of their width: `fitFont` is
+- The mark is drawn taller than it's wide (`sw`, font 0's width, under
+  `size`, its height, up to `CASSETTE_MARK_STRETCH` x): across 150 mm a
+  6-character mark runs out of width long before height. `layoutZpl` sends
+  `^A0R,size,sw`; `layoutHtml` squeezes it with scaleX.
+- The weight is sized to 85% of its width: `fitFont` is
   tuned to the Zebra's condensed font 0, and the print dialog's Arial is wider.
 - **Shift across** (Settings, Label size; `shiftMm` in `csc_label_cfg`,
   default 10 mm). The first real prints came out about 1 cm off along the
