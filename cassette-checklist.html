@@ -2861,6 +2861,21 @@ var qrcode = function() {
     padding:0 14px;font-size:16px;background:#fff;color:var(--text);
   }
   #jobSearchInput:focus{border-color:var(--orange);outline:none;}
+  /* Current / Completed, under the search bar. */
+  #jobTabs{display:flex;gap:6px;margin-bottom:12px;background:var(--charcoal);border-radius:14px;padding:5px;}
+  #jobTabs button{
+    flex:1;min-height:var(--tap);border:none;border-radius:10px;background:transparent;
+    color:#EDEAE5;font-size:16px;font-weight:800;
+  }
+  #jobTabs button.active{background:var(--orange);color:#fff;}
+  #jobTabs .n{opacity:.75;font-weight:700;}
+  .badge.done{background:#3E8E6E;color:#fff;}
+  .job-card.done{opacity:.85;}
+  .job-search-other{text-align:center;margin:4px 0 12px;}
+  .job-search-other button{
+    min-height:44px;padding:0 18px;border:2px solid var(--line);border-radius:12px;
+    background:#fff;color:var(--text);font-size:15px;font-weight:700;
+  }
   #btnClearJobSearch{
     min-height:var(--tap);padding:0 16px;border:none;border-radius:12px;
     background:var(--charcoal-2);color:#fff;font-size:14px;font-weight:700;display:none;
@@ -3011,6 +3026,10 @@ var qrcode = function() {
         <div id="jobSearchBar">
           <input type="text" id="jobSearchInput" placeholder="Search work order, zone, designer..." autocomplete="off">
           <button id="btnClearJobSearch">Clear</button>
+        </div>
+        <div id="jobTabs">
+          <button class="active" data-tab="current">Current <span class="n" id="jobTabCurrentN"></span></button>
+          <button data-tab="done">Completed <span class="n" id="jobTabDoneN"></span></button>
         </div>
         <button class="btn secondary row-gap" id="btnRefreshJobs">Refresh list</button>
         <div id="jobListContainer"></div>
@@ -3490,9 +3509,10 @@ async function getWorkOrders(){
     purlinWorkOrder: cellText(cellFor(row, 'C_Purlin Work Order ID')),
     bridgingWorkOrder: cellText(cellFor(row, 'C_Bridging Work Order ID')),
     designer: cellDisplayValue(cellFor(row, 'Designer')) || null
-  })).filter(j => j.complete !== 'Complete');
+  }));
 
-  // No client-side re-sort: keep the report's own row order.
+  // Complete jobs are kept for the Completed tab. No client-side re-sort:
+  // keep the report's own row order.
   return jobs;
 }
 
@@ -4414,6 +4434,7 @@ const AppState = {
   drawingIndexPromise: null,
   searchTerm: '',
   jobSearchTerm: '',
+  jobTab: 'current',   // 'current' or 'done' (Complete in Smartsheet)
   sessionStartTime: null,
   sessionSnapshot: {},    // name -> { itemKey: n } at Start Job
   issuesByKey: {},
@@ -4601,6 +4622,14 @@ document.getElementById('btnClearJobSearch').addEventListener('click', () => {
   renderJobList();
 });
 
+document.querySelectorAll('#jobTabs button').forEach(b => b.addEventListener('click', () => setJobTab(b.dataset.tab)));
+function setJobTab(tab){
+  AppState.jobTab = tab;
+  document.querySelectorAll('#jobTabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+  renderJobList();
+}
+function isJobDone(job){ return job.complete === 'Complete'; }
+
 // Matches on every word typed, in any order and across any field, so
 // "a3 galv" finds a galvanised A3 job.
 function jobMatches(job, term){
@@ -4631,18 +4660,36 @@ function renderJobList(){
     return;
   }
   const term = (AppState.jobSearchTerm || '').trim();
-  const visible = AppState.jobs.filter(j => jobMatches(j, term));
+  const done = AppState.jobTab === 'done';
+  const inTab = AppState.jobs.filter(j => isJobDone(j) === done);
+  const otherTab = AppState.jobs.filter(j => isJobDone(j) !== done);
+  const visible = inTab.filter(j => jobMatches(j, term));
+  const otherHits = term ? otherTab.filter(j => jobMatches(j, term)).length : 0;
+  document.getElementById('jobTabCurrentN').textContent = '(' + (done ? otherTab : inTab).length + ')';
+  document.getElementById('jobTabDoneN').textContent = '(' + (done ? inTab : otherTab).length + ')';
   container.innerHTML = '';
+  // Searching one tab, the job may be on the other: say so, one tap across.
+  if(otherHits){
+    const hint = document.createElement('div');
+    hint.className = 'job-search-other';
+    hint.innerHTML = '<button>' + otherHits + ' more in ' + (done ? 'Current' : 'Completed') + ' &rsaquo;</button>';
+    hint.querySelector('button').addEventListener('click', () => setJobTab(done ? 'current' : 'done'));
+    container.appendChild(hint);
+  }
   if(!visible.length){
-    container.innerHTML = '<div class="empty">No jobs match &ldquo;' + escapeHtml(term) + '&rdquo;<br>' +
-      AppState.jobs.length + ' job' + (AppState.jobs.length === 1 ? '' : 's') + ' on the schedule.</div>';
+    const empty = document.createElement('div');
+    empty.className = 'empty';
+    empty.innerHTML = term
+      ? 'No ' + (done ? 'completed' : 'current') + ' jobs match &ldquo;' + escapeHtml(term) + '&rdquo;'
+      : (done ? 'No completed cassette jobs.' : 'No current cassette jobs. Finished ones are under Completed.');
+    container.appendChild(empty);
     return;
   }
   visible.forEach(job => {
-    const badgeClass = job.complete === 'Partially Complete' ? 'partial' : 'not-started';
+    const badgeClass = isJobDone(job) ? 'done' : job.complete === 'Partially Complete' ? 'partial' : 'not-started';
     const sessionCount = job.sessionCount || 0;
     const div = document.createElement('div');
-    div.className = 'job-card';
+    div.className = 'job-card' + (isJobDone(job) ? ' done' : '');
     div.innerHTML =
       '<div class="card-top">' +
         '<span class="wo-id">' + escapeHtml(job.workOrderId || '\u2014') + '</span>' +

@@ -54,7 +54,9 @@ These cost real debugging time. Treat them as settled.
 - Report: `Cassette - Work Orders`, ID `3465456548532100`, over the Work Order
   sheet `8417646009601924`. Already filtered to Work Order Type = Cassettes
   server-side, so there's no client-side type filter. Jobs render in the
-  report's own row order. Rows marked Complete are hidden.
+  report's own row order. Rows marked Complete go under the Jobs
+  screen's Completed tab (Current shows the rest). Search filters the tab
+  you're on and offers a one-tap jump when the other tab has matches.
 - Columns read, by title: Primary, Complete, Project & Zone Number, Designer,
   Scheduled Start Date, Scheduled End Date, Work Record URL,
   C_No. Of Cassettes, C_No. of Cassette Drawings, C_Cassettes Total Weight

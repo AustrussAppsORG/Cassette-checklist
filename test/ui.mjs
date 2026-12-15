@@ -148,6 +148,20 @@ w.eval("AppState.jobSearchTerm='zzz'; renderJobList();");
 check('no match shows empty state', !!d.querySelector('#jobListContainer .empty'), true);
 w.eval("AppState.jobSearchTerm=''; renderJobList();");
 
+console.log('\ncurrent / completed tabs');
+w.eval(`AppState.jobs.push({rowId:5, sheetId:2, workOrderId:'W-14455', zone:'25403 - Box Hill - A1', complete:'Complete'}); renderJobList();`);
+check('Current hides complete jobs, tabs show counts',
+  [d.querySelectorAll('.job-card').length, d.getElementById('jobTabCurrentN').textContent, d.getElementById('jobTabDoneN').textContent], [2, '(2)', '(1)']);
+d.querySelector('#jobTabs button[data-tab="done"]').click();
+check('Completed shows only complete jobs, green badge',
+  [d.querySelectorAll('.job-card').length, d.querySelector('.job-card .badge').className, d.querySelector('#jobTabs .active').dataset.tab], [1, 'badge done', 'done']);
+w.eval("AppState.jobSearchTerm='ponds'; renderJobList();");
+check('search on Completed points to hits on Current',
+  [d.querySelectorAll('.job-card').length, d.querySelector('.job-search-other button').textContent.trim()], [0, '1 more in Current \u203a']);
+d.querySelector('.job-search-other button').click();
+check('one tap across to Current, search kept', [d.querySelector('#jobTabs .active').dataset.tab, d.querySelectorAll('.job-card').length], ['current', 1]);
+w.eval("AppState.jobSearchTerm=''; AppState.jobs.pop(); renderJobList();");
+
 /* ------------------------------------------------------- attachment filter */
 console.log('\nattachment filter');
 const kinds = w.eval(`JSON.stringify(classifyAttachments([
@@ -191,7 +205,7 @@ console.log('\ncassette report columns');
   w.fetch = async () => ({ ok: true, json: async () => report, text: async () => '' });
   const jobs = await w.getWorkOrders();
   w.fetch = prevFetch;
-  check('complete rows hidden', jobs.length, 1);
+  check('complete rows kept for the Completed tab', jobs.map(j => j.complete), ['Not Started', 'Complete']);
   const j = jobs[0];
   check('cassette columns read by title',
     [j.workOrderId, j.zone, j.designer, j.cassetteCount, j.drawingCount, j.totalWeightKg, j.maxDimensionMm, j.purlinWorkOrder, j.bridgingWorkOrder],
