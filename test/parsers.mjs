@@ -74,7 +74,9 @@ const EXPECT = {
   '25411-LGS-E1-270 [C] BUILDING E - PRODUCTION - CASSETTES.pdf': [[1, 'CA1000', 1], [15, 'CA1014', 1]],
   '25363-LGS-D1-270 [A] ZONE D1 - Cassettes.pdf': [[1, 'C100', 1], [2, 'C101', 5], [14, 'C113', 11]],
   '25411-LGS-F1-270 [B] ZONE F1 - PRODUCTION - CASSETTES.pdf': [[1, 'CA1000', 1]],
-  '25403-LGS-A1-270 [B] ZONE A1 - PRODUCTION - C250 CASSETTES.pdf': [[1, 'CA1000', 1]]
+  '25403-LGS-A1-270 [B] ZONE A1 - PRODUCTION - C250 CASSETTES.pdf': [[1, 'CA1000', 1]],
+  // MARK: / QTY: top left, title block copied from a wall template.
+  '24438-LGS-V1-270 [B] ZONE V1 - PRODUCTION - C250 Cassettes.pdf': [[1, 'CA1000', 1], [2, 'CA1001', 7], [7, 'CA1006', 10]]
 };
 
 /* ------------------------------------------------------------------ report */
@@ -223,7 +225,7 @@ for(const f of files){
   const cfg = { widthMm: 100, heightMm: 150, dpi: 203 };
   const job = api.labelJob({ zone: '25363 - Calderwood - D1', workOrderId: 'W-14587',
     permalink: 'https://app.smartsheet.com/sheets/8417646009601924?rowId=1426283039555460' });
-  const want = { 'D1 - Cassettes': [21, 43], 'BUILDING E': [28, 28], 'ZONE F1': [20, 20], 'ZONE A1': [30, 30] };
+  const want = { 'D1 - Cassettes': [21, 43], 'BUILDING E': [28, 28], 'ZONE F1': [20, 20], 'ZONE A1': [30, 30], 'ZONE V1': [8, 31] };
   for(const f of files.filter(n => !api.CONFIG.CUTLIST_NAME_RE.test(n))){
     const key = Object.keys(want).find(k => f.includes(k));
     if(!key) continue;
@@ -232,6 +234,9 @@ for(const f of files){
     console.log('  ' + api.drawingRef(f) + ': ' + sum.list.length + ' marks, ' + sum.labels + ' labels');
     if(sum.list.length !== want[key][0] || sum.labels !== want[key][1])
       fail(f + ': expected ' + want[key][0] + ' marks / ' + want[key][1] + ' labels');
+    // Each label carries one cassette's weight, not the mark's total.
+    const ca1001 = key === 'ZONE V1' && sum.list.find(c => c.mark === 'CA1001');
+    if(ca1001 && ca1001.weightKg !== 194.7) fail('CA1001 label weight ' + ca1001.weightKg + ', not 194.7 kg each');
     sum.list.forEach(c => {
       const L = api.cassetteLabelLayout(c, job, cfg);
       if(L.w !== 1199 || L.h !== 799) fail('label is ' + L.w + ' x ' + L.h + ' dots, not 150 x 100 mm landscape');

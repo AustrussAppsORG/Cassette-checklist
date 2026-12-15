@@ -97,7 +97,7 @@ fall back to `ssc_` then `fc_`, so the key doesn't have to be typed again.
 
 ## Cassette drawing layouts
 
-Two layouts seen so far, both in `samples/`:
+Three layouts seen so far, all in `samples/`:
 
 - **Austruss title block** (25363 D1): MARK / QTY / LENGTH table top-left,
   read by `strategyStructuralTable`. The QTY is real and often above 1. No
@@ -113,6 +113,14 @@ Two layouts seen so far, both in `samples/`:
   heading, because some sheets also show a clipped copy of a members table
   off the left edge with its own WT header. These sheets print no quantity,
   so each page is 1.
+
+- **MARK: / QTY: sheets** (24438 Leppington V1): "MARK: CA1001" and
+  "QTY: 7" printed top left, read by `strategyCassetteMarkQty`, which runs
+  first of all. Their title block is a copy of a wall template ("90mm NLB
+  WALL PRODUCTION", LGS-V1-202), so it's ignored; without this strategy the
+  detailer one picked a member (BR101) as the mark. The QTY is real. The
+  MEMBERS TOTAL is one cassette's weight (`membersTotalWeight`, shared with
+  the FRAMECAD strategy), so the page weight is that times QTY.
 
 `test/parsers.mjs` pins known answers per sample (`EXPECT`) and fails any
 FRAMECAD cassette page under 50 kg, which is what a misread member count looks

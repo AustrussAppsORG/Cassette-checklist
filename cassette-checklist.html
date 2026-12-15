@@ -3859,9 +3859,13 @@ function strategyCassetteFramecad(items){
                                   CASSETTE_MARK_RE.test(i.s.toUpperCase()));
   cands.sort((a,b) => b.y - a.y);
   if(!cands.length) return null;
-  // Anchor on the MEMBERS heading, not the first WT on the page: some sheets
-  // (E1 pages 11 and 14) also show a clipped copy of a members table hanging
-  // off the left edge, with its own WT header higher up and no TOTAL.
+  return { mark: cands[0].s.toUpperCase(), qty: 1, lengthMm: null, weightKg: membersTotalWeight(items), unitWeightKg: membersTotalWeight(items), template: 'cassette' };
+}
+// The cassette's weight: the WT value on the MEMBERS table's TOTAL row.
+// Anchor on the MEMBERS heading, not the first WT on the page: some sheets
+// (E1 pages 11 and 14) also show a clipped copy of a members table hanging
+// off the left edge, with its own WT header higher up and no TOTAL.
+function membersTotalWeight(items){
   let weight = null;
   const members = items.filter(i => i.s === 'MEMBERS').sort((a,b) => a.y - b.y)[0];
   const wt = members && items.filter(i => i.s === 'WT' && i.x > members.x && i.y > members.y && i.y < members.y + 25)
@@ -3874,7 +3878,23 @@ function strategyCassetteFramecad(items){
       if(val) weight = parseFloat(val.s);
     }
   }
-  return { mark: cands[0].s.toUpperCase(), qty: 1, lengthMm: null, weightKg: weight, unitWeightKg: weight, template: 'cassette' };
+  return weight;
+}
+
+// Cassette sheets with the mark and quantity printed top left, as
+// "MARK: CA1001" and "QTY: 7" (24438 Leppington V1, Dec 2026). Their title
+// block is a copy of a wall template ("90mm NLB WALL PRODUCTION",
+// LGS-V1-202), so nothing in it can be trusted; those two lines can. Tried
+// first: without it the detailer strategy picks a member (BR101) out of the
+// drawing as the mark. The QTY is real (CA1001 is 7 off), and the MEMBERS
+// TOTAL is the weight of one cassette.
+function strategyCassetteMarkQty(items){
+  const m = items.map(i => i.s.trim().match(/^MARK:\s*(\S+)$/i)).find(Boolean);
+  if(!m || !CASSETTE_MARK_RE.test(m[1].toUpperCase())) return null;
+  const q = items.map(i => i.s.trim().match(/^QTY:\s*(\d+)$/i)).find(Boolean);
+  const qty = q ? Math.max(1, parseInt(q[1], 10)) : 1;
+  const w = membersTotalWeight(items);
+  return { mark: m[1].toUpperCase(), qty, lengthMm: null, weightKg: w == null ? null : w * qty, unitWeightKg: w, template: 'cassette' };
 }
 
 // Fabrication callouts. Same vocabulary as the LGS app plus the structural
@@ -3905,7 +3925,7 @@ async function buildDrawingIndex(pdfDoc){
       const { items } = await getPageItems(page);
       const text = items.map(i => i.s).join(' ');
       const tokens = text.split(/\s+/).filter(Boolean);
-      const id = strategyStructuralTable(items) || strategyGirder(text) || strategyCassetteFramecad(items) || strategyFramecadDetailer(items, tokens) || strategyTitleBlockBelow(items) || strategyMarkAs(items, text);
+      const id = strategyCassetteMarkQty(items) || strategyStructuralTable(items) || strategyGirder(text) || strategyCassetteFramecad(items) || strategyFramecadDetailer(items, tokens) || strategyTitleBlockBelow(items) || strategyMarkAs(items, text);
       if(id) Object.assign(entry, id);
       // Scanned or flattened sheets have no text layer at all, so nothing can
       // be read from them. The page still shows with qty 1; say why, so the
