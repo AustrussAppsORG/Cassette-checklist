@@ -45,7 +45,8 @@ These cost real debugging time. Treat them as settled.
 - **Supabase does send proper CORS headers**, so session logging and issue
   notes go direct from the browser. Only Smartsheet needs the Worker.
 - **Never use localStorage as the source of truth for anything that matters.**
-  It holds connection details, per-job progress and the active session only.
+  It holds connection details, printer settings, per-job progress and the
+  active session only.
   Real state goes to Smartsheet or Supabase.
 
 ## Smartsheet specifics (cassette app)
@@ -116,6 +117,39 @@ Two layouts seen so far, both in `samples/`:
 `test/parsers.mjs` pins known answers per sample (`EXPECT`) and fails any
 FRAMECAD cassette page under 50 kg, which is what a misread member count looks
 like.
+
+## Cassette labels
+
+**Print cassette labels for this zone** on the Files screen prints one label
+per physical cassette for the whole job: it reads every drawing set (the same
+clean version counting uses), shows a summary (labels, marks, any pages it
+couldn't read), and prints on one more tap. A mark that's 11 off gets 11
+labels (`^PQ11`, sent once).
+
+- The engine is ported **verbatim** from `AustrussAppsORG/purlin-queue`
+  (`layoutZpl`, `layoutHtml`, `logoBox`, `labelTopBar`, `fitHeadLine`,
+  `roomFor`, the Bluetooth `Printer`, the print-dialog fallback, the bundled
+  qrcode-generator). Read its CLAUDE.md "Printing" section: its rules apply
+  here. Only `LABEL_TEXT` (7 mm) and `LABEL_HEAD` (9 mm) are bigger.
+- Labels are **100 x 150 mm portrait** (`^PW799 ^LL1199` at 203 dpi), the
+  bay's spec (Dec 2026). `cassetteLabelLayout`: black bar with the logo and
+  "25363 - CALDERWOOD - D1", the mark as big as fits, a rule, then weight,
+  length, qty off, drawing ("LGS-E1-270 [C]", `drawingRef`) and page, and
+  along the bottom the work order with the QR (the job's Smartsheet row,
+  `getRowPermalink`) on its right.
+- The mark is sized to 80% of the width: `fitFont` is tuned to the Zebra's
+  condensed font 0, and the print dialog's Arial is wider.
+- A whole zone goes as one batch (`cassetteBatchZpl`): the logo bitmap is
+  stored on the printer once (`~DGR:CSCLOGO.GRF`) and recalled with `^XG` on
+  every label. That keeps a zone to roughly 20 to 35 KB over Bluetooth.
+- **Same origin as Purlin Queue.** Both apps are served from
+  `austrussappsorg.github.io`, so Chrome's remembered Bluetooth devices
+  include the purlin printer (loaded with 102 x 48 mm labels). The app stores
+  the id of the printer it picked (`csc_printer_id`) and only ever reconnects
+  to that one; with none stored it asks. Pinned in `test/ui.mjs`.
+- `test/parsers.mjs` builds the real labels from every sample: the label
+  count per zone, every box inside the label, `^PQ` per mark, and the logo
+  sent once.
 
 ## PDF parsing
 

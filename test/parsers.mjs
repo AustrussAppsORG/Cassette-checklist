@@ -57,7 +57,8 @@ function loadParsers(){
   const fn = new Function(...Object.keys(ctx), code + `
     return { CONFIG, loadPdf, extractCutList, buildDrawingIndex,
              annotateCutListPdf, annotateDrawingsPdf, classifyAttachments, extractTags,
-             markupKeywords, parseMarkupKeywords };`);
+             markupKeywords, parseMarkupKeywords,
+             cassetteLabelList, cassetteLabelLayout, cassetteLabelZpl, cassetteBatchZpl, labelJob, drawingRef };`);
   return fn(...Object.values(ctx));
 }
 
@@ -212,6 +213,42 @@ for(const f of files){
     const plain = await (await api.loadPdf(src.slice())).getMetadata();
     if(api.parseMarkupKeywords(plain.info && plain.info.Keywords)) fail('an untouched drawing reads as a markup');
   }catch(e){ fail('markup round-trip threw: ' + e.message); }
+}
+
+// Cassette labels, from the real drawings: one label per physical cassette,
+// everything on the 100 x 150 mm label, and the logo sent once per zone.
+{
+  console.log('\n=== cassette labels (100 x 150 mm, 203 dpi)');
+  const cfg = { widthMm: 100, heightMm: 150, dpi: 203 };
+  const job = api.labelJob({ zone: '25363 - Calderwood - D1', workOrderId: 'W-14587',
+    permalink: 'https://app.smartsheet.com/sheets/8417646009601924?rowId=1426283039555460' });
+  const want = { 'D1 - Cassettes': [21, 43], 'BUILDING E': [28, 28], 'ZONE F1': [20, 20], 'ZONE A1': [30, 30] };
+  for(const f of files.filter(n => !api.CONFIG.CUTLIST_NAME_RE.test(n))){
+    const key = Object.keys(want).find(k => f.includes(k));
+    if(!key) continue;
+    const pages = await api.buildDrawingIndex(await api.loadPdf(bytes(path.join(SAMPLES, f))));
+    const sum = api.cassetteLabelList([{ name: f, kind: 'drawings' }], { [f]: { kind: 'drawings', pages } });
+    console.log('  ' + api.drawingRef(f) + ': ' + sum.list.length + ' marks, ' + sum.labels + ' labels');
+    if(sum.list.length !== want[key][0] || sum.labels !== want[key][1])
+      fail(f + ': expected ' + want[key][0] + ' marks / ' + want[key][1] + ' labels');
+    sum.list.forEach(c => {
+      const L = api.cassetteLabelLayout(c, job, cfg);
+      if(L.w !== 799 || L.h !== 1199) fail('label is ' + L.w + ' x ' + L.h + ' dots, not 100 x 150 mm');
+      L.items.forEach(it => {
+        const w = it.t === 'qr' ? it.mag * it.modules : it.w, h = it.t === 'qr' ? w : (it.h || it.size);
+        if(it.x < 0 || it.y < 0 || it.x + w > L.w || it.y + h > L.h) fail(c.mark + ': ' + it.t + ' "' + (it.text || '') + '" runs off the label');
+      });
+      if(!new RegExp('\\^PQ' + c.qty + '\\^XZ$').test(api.cassetteLabelZpl(c, job, cfg))) fail(c.mark + ': not printed ' + c.qty + ' times');
+    });
+    const parts = api.cassetteBatchZpl(sum.list, job, cfg);
+    const kb = parts.reduce((a, z) => a + z.length, 0) / 1024;
+    console.log('  batch: ' + parts.length + ' sends, ' + kb.toFixed(1) + ' KB over Bluetooth');
+    if(!parts[0].startsWith('~DGR:CSCLOGO.GRF,')) fail('logo not stored once at the start');
+    if(parts.slice(1).some(z => z.includes('^GFA') || !z.includes('^XGR:CSCLOGO.GRF'))) fail('a label resends the logo instead of recalling it');
+    if(parts.length !== sum.list.length + 1) fail('expected one send per mark plus the logo');
+  }
+  const d = api.drawingRef('25411-LGS-E1-270 [C] BUILDING E - PRODUCTION - CASSETTES.pdf');
+  if(d !== 'LGS-E1-270 [C]') fail('drawingRef gave ' + d);
 }
 
 console.log('\n' + files.length + ' file(s) checked, ' + failures + ' problem(s).');

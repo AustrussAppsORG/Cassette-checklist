@@ -15,6 +15,2297 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <!-- pdf-lib (UMD build) -->
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
+<!-- qrcode-generator 1.4.4 (MIT, Kazuhiko Arase), bundled for the QR on
+     print-dialog pack labels. The Zebra draws its own QR from ZPL. -->
+<script id="qrcodeLib">
+//---------------------------------------------------------------------
+//
+// QR Code Generator for JavaScript
+//
+// Copyright (c) 2009 Kazuhiko Arase
+//
+// URL: http://www.d-project.com/
+//
+// Licensed under the MIT license:
+//  http://www.opensource.org/licenses/mit-license.php
+//
+// The word 'QR Code' is registered trademark of
+// DENSO WAVE INCORPORATED
+//  http://www.denso-wave.com/qrcode/faqpatent-e.html
+//
+//---------------------------------------------------------------------
+
+var qrcode = function() {
+
+  //---------------------------------------------------------------------
+  // qrcode
+  //---------------------------------------------------------------------
+
+  /**
+   * qrcode
+   * @param typeNumber 1 to 40
+   * @param errorCorrectionLevel 'L','M','Q','H'
+   */
+  var qrcode = function(typeNumber, errorCorrectionLevel) {
+
+    var PAD0 = 0xEC;
+    var PAD1 = 0x11;
+
+    var _typeNumber = typeNumber;
+    var _errorCorrectionLevel = QRErrorCorrectionLevel[errorCorrectionLevel];
+    var _modules = null;
+    var _moduleCount = 0;
+    var _dataCache = null;
+    var _dataList = [];
+
+    var _this = {};
+
+    var makeImpl = function(test, maskPattern) {
+
+      _moduleCount = _typeNumber * 4 + 17;
+      _modules = function(moduleCount) {
+        var modules = new Array(moduleCount);
+        for (var row = 0; row < moduleCount; row += 1) {
+          modules[row] = new Array(moduleCount);
+          for (var col = 0; col < moduleCount; col += 1) {
+            modules[row][col] = null;
+          }
+        }
+        return modules;
+      }(_moduleCount);
+
+      setupPositionProbePattern(0, 0);
+      setupPositionProbePattern(_moduleCount - 7, 0);
+      setupPositionProbePattern(0, _moduleCount - 7);
+      setupPositionAdjustPattern();
+      setupTimingPattern();
+      setupTypeInfo(test, maskPattern);
+
+      if (_typeNumber >= 7) {
+        setupTypeNumber(test);
+      }
+
+      if (_dataCache == null) {
+        _dataCache = createData(_typeNumber, _errorCorrectionLevel, _dataList);
+      }
+
+      mapData(_dataCache, maskPattern);
+    };
+
+    var setupPositionProbePattern = function(row, col) {
+
+      for (var r = -1; r <= 7; r += 1) {
+
+        if (row + r <= -1 || _moduleCount <= row + r) continue;
+
+        for (var c = -1; c <= 7; c += 1) {
+
+          if (col + c <= -1 || _moduleCount <= col + c) continue;
+
+          if ( (0 <= r && r <= 6 && (c == 0 || c == 6) )
+              || (0 <= c && c <= 6 && (r == 0 || r == 6) )
+              || (2 <= r && r <= 4 && 2 <= c && c <= 4) ) {
+            _modules[row + r][col + c] = true;
+          } else {
+            _modules[row + r][col + c] = false;
+          }
+        }
+      }
+    };
+
+    var getBestMaskPattern = function() {
+
+      var minLostPoint = 0;
+      var pattern = 0;
+
+      for (var i = 0; i < 8; i += 1) {
+
+        makeImpl(true, i);
+
+        var lostPoint = QRUtil.getLostPoint(_this);
+
+        if (i == 0 || minLostPoint > lostPoint) {
+          minLostPoint = lostPoint;
+          pattern = i;
+        }
+      }
+
+      return pattern;
+    };
+
+    var setupTimingPattern = function() {
+
+      for (var r = 8; r < _moduleCount - 8; r += 1) {
+        if (_modules[r][6] != null) {
+          continue;
+        }
+        _modules[r][6] = (r % 2 == 0);
+      }
+
+      for (var c = 8; c < _moduleCount - 8; c += 1) {
+        if (_modules[6][c] != null) {
+          continue;
+        }
+        _modules[6][c] = (c % 2 == 0);
+      }
+    };
+
+    var setupPositionAdjustPattern = function() {
+
+      var pos = QRUtil.getPatternPosition(_typeNumber);
+
+      for (var i = 0; i < pos.length; i += 1) {
+
+        for (var j = 0; j < pos.length; j += 1) {
+
+          var row = pos[i];
+          var col = pos[j];
+
+          if (_modules[row][col] != null) {
+            continue;
+          }
+
+          for (var r = -2; r <= 2; r += 1) {
+
+            for (var c = -2; c <= 2; c += 1) {
+
+              if (r == -2 || r == 2 || c == -2 || c == 2
+                  || (r == 0 && c == 0) ) {
+                _modules[row + r][col + c] = true;
+              } else {
+                _modules[row + r][col + c] = false;
+              }
+            }
+          }
+        }
+      }
+    };
+
+    var setupTypeNumber = function(test) {
+
+      var bits = QRUtil.getBCHTypeNumber(_typeNumber);
+
+      for (var i = 0; i < 18; i += 1) {
+        var mod = (!test && ( (bits >> i) & 1) == 1);
+        _modules[Math.floor(i / 3)][i % 3 + _moduleCount - 8 - 3] = mod;
+      }
+
+      for (var i = 0; i < 18; i += 1) {
+        var mod = (!test && ( (bits >> i) & 1) == 1);
+        _modules[i % 3 + _moduleCount - 8 - 3][Math.floor(i / 3)] = mod;
+      }
+    };
+
+    var setupTypeInfo = function(test, maskPattern) {
+
+      var data = (_errorCorrectionLevel << 3) | maskPattern;
+      var bits = QRUtil.getBCHTypeInfo(data);
+
+      // vertical
+      for (var i = 0; i < 15; i += 1) {
+
+        var mod = (!test && ( (bits >> i) & 1) == 1);
+
+        if (i < 6) {
+          _modules[i][8] = mod;
+        } else if (i < 8) {
+          _modules[i + 1][8] = mod;
+        } else {
+          _modules[_moduleCount - 15 + i][8] = mod;
+        }
+      }
+
+      // horizontal
+      for (var i = 0; i < 15; i += 1) {
+
+        var mod = (!test && ( (bits >> i) & 1) == 1);
+
+        if (i < 8) {
+          _modules[8][_moduleCount - i - 1] = mod;
+        } else if (i < 9) {
+          _modules[8][15 - i - 1 + 1] = mod;
+        } else {
+          _modules[8][15 - i - 1] = mod;
+        }
+      }
+
+      // fixed module
+      _modules[_moduleCount - 8][8] = (!test);
+    };
+
+    var mapData = function(data, maskPattern) {
+
+      var inc = -1;
+      var row = _moduleCount - 1;
+      var bitIndex = 7;
+      var byteIndex = 0;
+      var maskFunc = QRUtil.getMaskFunction(maskPattern);
+
+      for (var col = _moduleCount - 1; col > 0; col -= 2) {
+
+        if (col == 6) col -= 1;
+
+        while (true) {
+
+          for (var c = 0; c < 2; c += 1) {
+
+            if (_modules[row][col - c] == null) {
+
+              var dark = false;
+
+              if (byteIndex < data.length) {
+                dark = ( ( (data[byteIndex] >>> bitIndex) & 1) == 1);
+              }
+
+              var mask = maskFunc(row, col - c);
+
+              if (mask) {
+                dark = !dark;
+              }
+
+              _modules[row][col - c] = dark;
+              bitIndex -= 1;
+
+              if (bitIndex == -1) {
+                byteIndex += 1;
+                bitIndex = 7;
+              }
+            }
+          }
+
+          row += inc;
+
+          if (row < 0 || _moduleCount <= row) {
+            row -= inc;
+            inc = -inc;
+            break;
+          }
+        }
+      }
+    };
+
+    var createBytes = function(buffer, rsBlocks) {
+
+      var offset = 0;
+
+      var maxDcCount = 0;
+      var maxEcCount = 0;
+
+      var dcdata = new Array(rsBlocks.length);
+      var ecdata = new Array(rsBlocks.length);
+
+      for (var r = 0; r < rsBlocks.length; r += 1) {
+
+        var dcCount = rsBlocks[r].dataCount;
+        var ecCount = rsBlocks[r].totalCount - dcCount;
+
+        maxDcCount = Math.max(maxDcCount, dcCount);
+        maxEcCount = Math.max(maxEcCount, ecCount);
+
+        dcdata[r] = new Array(dcCount);
+
+        for (var i = 0; i < dcdata[r].length; i += 1) {
+          dcdata[r][i] = 0xff & buffer.getBuffer()[i + offset];
+        }
+        offset += dcCount;
+
+        var rsPoly = QRUtil.getErrorCorrectPolynomial(ecCount);
+        var rawPoly = qrPolynomial(dcdata[r], rsPoly.getLength() - 1);
+
+        var modPoly = rawPoly.mod(rsPoly);
+        ecdata[r] = new Array(rsPoly.getLength() - 1);
+        for (var i = 0; i < ecdata[r].length; i += 1) {
+          var modIndex = i + modPoly.getLength() - ecdata[r].length;
+          ecdata[r][i] = (modIndex >= 0)? modPoly.getAt(modIndex) : 0;
+        }
+      }
+
+      var totalCodeCount = 0;
+      for (var i = 0; i < rsBlocks.length; i += 1) {
+        totalCodeCount += rsBlocks[i].totalCount;
+      }
+
+      var data = new Array(totalCodeCount);
+      var index = 0;
+
+      for (var i = 0; i < maxDcCount; i += 1) {
+        for (var r = 0; r < rsBlocks.length; r += 1) {
+          if (i < dcdata[r].length) {
+            data[index] = dcdata[r][i];
+            index += 1;
+          }
+        }
+      }
+
+      for (var i = 0; i < maxEcCount; i += 1) {
+        for (var r = 0; r < rsBlocks.length; r += 1) {
+          if (i < ecdata[r].length) {
+            data[index] = ecdata[r][i];
+            index += 1;
+          }
+        }
+      }
+
+      return data;
+    };
+
+    var createData = function(typeNumber, errorCorrectionLevel, dataList) {
+
+      var rsBlocks = QRRSBlock.getRSBlocks(typeNumber, errorCorrectionLevel);
+
+      var buffer = qrBitBuffer();
+
+      for (var i = 0; i < dataList.length; i += 1) {
+        var data = dataList[i];
+        buffer.put(data.getMode(), 4);
+        buffer.put(data.getLength(), QRUtil.getLengthInBits(data.getMode(), typeNumber) );
+        data.write(buffer);
+      }
+
+      // calc num max data.
+      var totalDataCount = 0;
+      for (var i = 0; i < rsBlocks.length; i += 1) {
+        totalDataCount += rsBlocks[i].dataCount;
+      }
+
+      if (buffer.getLengthInBits() > totalDataCount * 8) {
+        throw 'code length overflow. ('
+          + buffer.getLengthInBits()
+          + '>'
+          + totalDataCount * 8
+          + ')';
+      }
+
+      // end code
+      if (buffer.getLengthInBits() + 4 <= totalDataCount * 8) {
+        buffer.put(0, 4);
+      }
+
+      // padding
+      while (buffer.getLengthInBits() % 8 != 0) {
+        buffer.putBit(false);
+      }
+
+      // padding
+      while (true) {
+
+        if (buffer.getLengthInBits() >= totalDataCount * 8) {
+          break;
+        }
+        buffer.put(PAD0, 8);
+
+        if (buffer.getLengthInBits() >= totalDataCount * 8) {
+          break;
+        }
+        buffer.put(PAD1, 8);
+      }
+
+      return createBytes(buffer, rsBlocks);
+    };
+
+    _this.addData = function(data, mode) {
+
+      mode = mode || 'Byte';
+
+      var newData = null;
+
+      switch(mode) {
+      case 'Numeric' :
+        newData = qrNumber(data);
+        break;
+      case 'Alphanumeric' :
+        newData = qrAlphaNum(data);
+        break;
+      case 'Byte' :
+        newData = qr8BitByte(data);
+        break;
+      case 'Kanji' :
+        newData = qrKanji(data);
+        break;
+      default :
+        throw 'mode:' + mode;
+      }
+
+      _dataList.push(newData);
+      _dataCache = null;
+    };
+
+    _this.isDark = function(row, col) {
+      if (row < 0 || _moduleCount <= row || col < 0 || _moduleCount <= col) {
+        throw row + ',' + col;
+      }
+      return _modules[row][col];
+    };
+
+    _this.getModuleCount = function() {
+      return _moduleCount;
+    };
+
+    _this.make = function() {
+      if (_typeNumber < 1) {
+        var typeNumber = 1;
+
+        for (; typeNumber < 40; typeNumber++) {
+          var rsBlocks = QRRSBlock.getRSBlocks(typeNumber, _errorCorrectionLevel);
+          var buffer = qrBitBuffer();
+
+          for (var i = 0; i < _dataList.length; i++) {
+            var data = _dataList[i];
+            buffer.put(data.getMode(), 4);
+            buffer.put(data.getLength(), QRUtil.getLengthInBits(data.getMode(), typeNumber) );
+            data.write(buffer);
+          }
+
+          var totalDataCount = 0;
+          for (var i = 0; i < rsBlocks.length; i++) {
+            totalDataCount += rsBlocks[i].dataCount;
+          }
+
+          if (buffer.getLengthInBits() <= totalDataCount * 8) {
+            break;
+          }
+        }
+
+        _typeNumber = typeNumber;
+      }
+
+      makeImpl(false, getBestMaskPattern() );
+    };
+
+    _this.createTableTag = function(cellSize, margin) {
+
+      cellSize = cellSize || 2;
+      margin = (typeof margin == 'undefined')? cellSize * 4 : margin;
+
+      var qrHtml = '';
+
+      qrHtml += '<table style="';
+      qrHtml += ' border-width: 0px; border-style: none;';
+      qrHtml += ' border-collapse: collapse;';
+      qrHtml += ' padding: 0px; margin: ' + margin + 'px;';
+      qrHtml += '">';
+      qrHtml += '<tbody>';
+
+      for (var r = 0; r < _this.getModuleCount(); r += 1) {
+
+        qrHtml += '<tr>';
+
+        for (var c = 0; c < _this.getModuleCount(); c += 1) {
+          qrHtml += '<td style="';
+          qrHtml += ' border-width: 0px; border-style: none;';
+          qrHtml += ' border-collapse: collapse;';
+          qrHtml += ' padding: 0px; margin: 0px;';
+          qrHtml += ' width: ' + cellSize + 'px;';
+          qrHtml += ' height: ' + cellSize + 'px;';
+          qrHtml += ' background-color: ';
+          qrHtml += _this.isDark(r, c)? '#000000' : '#ffffff';
+          qrHtml += ';';
+          qrHtml += '"/>';
+        }
+
+        qrHtml += '</tr>';
+      }
+
+      qrHtml += '</tbody>';
+      qrHtml += '</table>';
+
+      return qrHtml;
+    };
+
+    _this.createSvgTag = function(cellSize, margin, alt, title) {
+
+      var opts = {};
+      if (typeof arguments[0] == 'object') {
+        // Called by options.
+        opts = arguments[0];
+        // overwrite cellSize and margin.
+        cellSize = opts.cellSize;
+        margin = opts.margin;
+        alt = opts.alt;
+        title = opts.title;
+      }
+
+      cellSize = cellSize || 2;
+      margin = (typeof margin == 'undefined')? cellSize * 4 : margin;
+
+      // Compose alt property surrogate
+      alt = (typeof alt === 'string') ? {text: alt} : alt || {};
+      alt.text = alt.text || null;
+      alt.id = (alt.text) ? alt.id || 'qrcode-description' : null;
+
+      // Compose title property surrogate
+      title = (typeof title === 'string') ? {text: title} : title || {};
+      title.text = title.text || null;
+      title.id = (title.text) ? title.id || 'qrcode-title' : null;
+
+      var size = _this.getModuleCount() * cellSize + margin * 2;
+      var c, mc, r, mr, qrSvg='', rect;
+
+      rect = 'l' + cellSize + ',0 0,' + cellSize +
+        ' -' + cellSize + ',0 0,-' + cellSize + 'z ';
+
+      qrSvg += '<svg version="1.1" xmlns="http://www.w3.org/2000/svg"';
+      qrSvg += !opts.scalable ? ' width="' + size + 'px" height="' + size + 'px"' : '';
+      qrSvg += ' viewBox="0 0 ' + size + ' ' + size + '" ';
+      qrSvg += ' preserveAspectRatio="xMinYMin meet"';
+      qrSvg += (title.text || alt.text) ? ' role="img" aria-labelledby="' +
+          escapeXml([title.id, alt.id].join(' ').trim() ) + '"' : '';
+      qrSvg += '>';
+      qrSvg += (title.text) ? '<title id="' + escapeXml(title.id) + '">' +
+          escapeXml(title.text) + '</title>' : '';
+      qrSvg += (alt.text) ? '<description id="' + escapeXml(alt.id) + '">' +
+          escapeXml(alt.text) + '</description>' : '';
+      qrSvg += '<rect width="100%" height="100%" fill="white" cx="0" cy="0"/>';
+      qrSvg += '<path d="';
+
+      for (r = 0; r < _this.getModuleCount(); r += 1) {
+        mr = r * cellSize + margin;
+        for (c = 0; c < _this.getModuleCount(); c += 1) {
+          if (_this.isDark(r, c) ) {
+            mc = c*cellSize+margin;
+            qrSvg += 'M' + mc + ',' + mr + rect;
+          }
+        }
+      }
+
+      qrSvg += '" stroke="transparent" fill="black"/>';
+      qrSvg += '</svg>';
+
+      return qrSvg;
+    };
+
+    _this.createDataURL = function(cellSize, margin) {
+
+      cellSize = cellSize || 2;
+      margin = (typeof margin == 'undefined')? cellSize * 4 : margin;
+
+      var size = _this.getModuleCount() * cellSize + margin * 2;
+      var min = margin;
+      var max = size - margin;
+
+      return createDataURL(size, size, function(x, y) {
+        if (min <= x && x < max && min <= y && y < max) {
+          var c = Math.floor( (x - min) / cellSize);
+          var r = Math.floor( (y - min) / cellSize);
+          return _this.isDark(r, c)? 0 : 1;
+        } else {
+          return 1;
+        }
+      } );
+    };
+
+    _this.createImgTag = function(cellSize, margin, alt) {
+
+      cellSize = cellSize || 2;
+      margin = (typeof margin == 'undefined')? cellSize * 4 : margin;
+
+      var size = _this.getModuleCount() * cellSize + margin * 2;
+
+      var img = '';
+      img += '<img';
+      img += '\u0020src="';
+      img += _this.createDataURL(cellSize, margin);
+      img += '"';
+      img += '\u0020width="';
+      img += size;
+      img += '"';
+      img += '\u0020height="';
+      img += size;
+      img += '"';
+      if (alt) {
+        img += '\u0020alt="';
+        img += escapeXml(alt);
+        img += '"';
+      }
+      img += '/>';
+
+      return img;
+    };
+
+    var escapeXml = function(s) {
+      var escaped = '';
+      for (var i = 0; i < s.length; i += 1) {
+        var c = s.charAt(i);
+        switch(c) {
+        case '<': escaped += '&lt;'; break;
+        case '>': escaped += '&gt;'; break;
+        case '&': escaped += '&amp;'; break;
+        case '"': escaped += '&quot;'; break;
+        default : escaped += c; break;
+        }
+      }
+      return escaped;
+    };
+
+    var _createHalfASCII = function(margin) {
+      var cellSize = 1;
+      margin = (typeof margin == 'undefined')? cellSize * 2 : margin;
+
+      var size = _this.getModuleCount() * cellSize + margin * 2;
+      var min = margin;
+      var max = size - margin;
+
+      var y, x, r1, r2, p;
+
+      var blocks = {
+        '██': '█',
+        '█ ': '▀',
+        ' █': '▄',
+        '  ': ' '
+      };
+
+      var blocksLastLineNoMargin = {
+        '██': '▀',
+        '█ ': '▀',
+        ' █': ' ',
+        '  ': ' '
+      };
+
+      var ascii = '';
+      for (y = 0; y < size; y += 2) {
+        r1 = Math.floor((y - min) / cellSize);
+        r2 = Math.floor((y + 1 - min) / cellSize);
+        for (x = 0; x < size; x += 1) {
+          p = '█';
+
+          if (min <= x && x < max && min <= y && y < max && _this.isDark(r1, Math.floor((x - min) / cellSize))) {
+            p = ' ';
+          }
+
+          if (min <= x && x < max && min <= y+1 && y+1 < max && _this.isDark(r2, Math.floor((x - min) / cellSize))) {
+            p += ' ';
+          }
+          else {
+            p += '█';
+          }
+
+          // Output 2 characters per pixel, to create full square. 1 character per pixels gives only half width of square.
+          ascii += (margin < 1 && y+1 >= max) ? blocksLastLineNoMargin[p] : blocks[p];
+        }
+
+        ascii += '\n';
+      }
+
+      if (size % 2 && margin > 0) {
+        return ascii.substring(0, ascii.length - size - 1) + Array(size+1).join('▀');
+      }
+
+      return ascii.substring(0, ascii.length-1);
+    };
+
+    _this.createASCII = function(cellSize, margin) {
+      cellSize = cellSize || 1;
+
+      if (cellSize < 2) {
+        return _createHalfASCII(margin);
+      }
+
+      cellSize -= 1;
+      margin = (typeof margin == 'undefined')? cellSize * 2 : margin;
+
+      var size = _this.getModuleCount() * cellSize + margin * 2;
+      var min = margin;
+      var max = size - margin;
+
+      var y, x, r, p;
+
+      var white = Array(cellSize+1).join('██');
+      var black = Array(cellSize+1).join('  ');
+
+      var ascii = '';
+      var line = '';
+      for (y = 0; y < size; y += 1) {
+        r = Math.floor( (y - min) / cellSize);
+        line = '';
+        for (x = 0; x < size; x += 1) {
+          p = 1;
+
+          if (min <= x && x < max && min <= y && y < max && _this.isDark(r, Math.floor((x - min) / cellSize))) {
+            p = 0;
+          }
+
+          // Output 2 characters per pixel, to create full square. 1 character per pixels gives only half width of square.
+          line += p ? white : black;
+        }
+
+        for (r = 0; r < cellSize; r += 1) {
+          ascii += line + '\n';
+        }
+      }
+
+      return ascii.substring(0, ascii.length-1);
+    };
+
+    _this.renderTo2dContext = function(context, cellSize) {
+      cellSize = cellSize || 2;
+      var length = _this.getModuleCount();
+      for (var row = 0; row < length; row++) {
+        for (var col = 0; col < length; col++) {
+          context.fillStyle = _this.isDark(row, col) ? 'black' : 'white';
+          context.fillRect(row * cellSize, col * cellSize, cellSize, cellSize);
+        }
+      }
+    }
+
+    return _this;
+  };
+
+  //---------------------------------------------------------------------
+  // qrcode.stringToBytes
+  //---------------------------------------------------------------------
+
+  qrcode.stringToBytesFuncs = {
+    'default' : function(s) {
+      var bytes = [];
+      for (var i = 0; i < s.length; i += 1) {
+        var c = s.charCodeAt(i);
+        bytes.push(c & 0xff);
+      }
+      return bytes;
+    }
+  };
+
+  qrcode.stringToBytes = qrcode.stringToBytesFuncs['default'];
+
+  //---------------------------------------------------------------------
+  // qrcode.createStringToBytes
+  //---------------------------------------------------------------------
+
+  /**
+   * @param unicodeData base64 string of byte array.
+   * [16bit Unicode],[16bit Bytes], ...
+   * @param numChars
+   */
+  qrcode.createStringToBytes = function(unicodeData, numChars) {
+
+    // create conversion map.
+
+    var unicodeMap = function() {
+
+      var bin = base64DecodeInputStream(unicodeData);
+      var read = function() {
+        var b = bin.read();
+        if (b == -1) throw 'eof';
+        return b;
+      };
+
+      var count = 0;
+      var unicodeMap = {};
+      while (true) {
+        var b0 = bin.read();
+        if (b0 == -1) break;
+        var b1 = read();
+        var b2 = read();
+        var b3 = read();
+        var k = String.fromCharCode( (b0 << 8) | b1);
+        var v = (b2 << 8) | b3;
+        unicodeMap[k] = v;
+        count += 1;
+      }
+      if (count != numChars) {
+        throw count + ' != ' + numChars;
+      }
+
+      return unicodeMap;
+    }();
+
+    var unknownChar = '?'.charCodeAt(0);
+
+    return function(s) {
+      var bytes = [];
+      for (var i = 0; i < s.length; i += 1) {
+        var c = s.charCodeAt(i);
+        if (c < 128) {
+          bytes.push(c);
+        } else {
+          var b = unicodeMap[s.charAt(i)];
+          if (typeof b == 'number') {
+            if ( (b & 0xff) == b) {
+              // 1byte
+              bytes.push(b);
+            } else {
+              // 2bytes
+              bytes.push(b >>> 8);
+              bytes.push(b & 0xff);
+            }
+          } else {
+            bytes.push(unknownChar);
+          }
+        }
+      }
+      return bytes;
+    };
+  };
+
+  //---------------------------------------------------------------------
+  // QRMode
+  //---------------------------------------------------------------------
+
+  var QRMode = {
+    MODE_NUMBER :    1 << 0,
+    MODE_ALPHA_NUM : 1 << 1,
+    MODE_8BIT_BYTE : 1 << 2,
+    MODE_KANJI :     1 << 3
+  };
+
+  //---------------------------------------------------------------------
+  // QRErrorCorrectionLevel
+  //---------------------------------------------------------------------
+
+  var QRErrorCorrectionLevel = {
+    L : 1,
+    M : 0,
+    Q : 3,
+    H : 2
+  };
+
+  //---------------------------------------------------------------------
+  // QRMaskPattern
+  //---------------------------------------------------------------------
+
+  var QRMaskPattern = {
+    PATTERN000 : 0,
+    PATTERN001 : 1,
+    PATTERN010 : 2,
+    PATTERN011 : 3,
+    PATTERN100 : 4,
+    PATTERN101 : 5,
+    PATTERN110 : 6,
+    PATTERN111 : 7
+  };
+
+  //---------------------------------------------------------------------
+  // QRUtil
+  //---------------------------------------------------------------------
+
+  var QRUtil = function() {
+
+    var PATTERN_POSITION_TABLE = [
+      [],
+      [6, 18],
+      [6, 22],
+      [6, 26],
+      [6, 30],
+      [6, 34],
+      [6, 22, 38],
+      [6, 24, 42],
+      [6, 26, 46],
+      [6, 28, 50],
+      [6, 30, 54],
+      [6, 32, 58],
+      [6, 34, 62],
+      [6, 26, 46, 66],
+      [6, 26, 48, 70],
+      [6, 26, 50, 74],
+      [6, 30, 54, 78],
+      [6, 30, 56, 82],
+      [6, 30, 58, 86],
+      [6, 34, 62, 90],
+      [6, 28, 50, 72, 94],
+      [6, 26, 50, 74, 98],
+      [6, 30, 54, 78, 102],
+      [6, 28, 54, 80, 106],
+      [6, 32, 58, 84, 110],
+      [6, 30, 58, 86, 114],
+      [6, 34, 62, 90, 118],
+      [6, 26, 50, 74, 98, 122],
+      [6, 30, 54, 78, 102, 126],
+      [6, 26, 52, 78, 104, 130],
+      [6, 30, 56, 82, 108, 134],
+      [6, 34, 60, 86, 112, 138],
+      [6, 30, 58, 86, 114, 142],
+      [6, 34, 62, 90, 118, 146],
+      [6, 30, 54, 78, 102, 126, 150],
+      [6, 24, 50, 76, 102, 128, 154],
+      [6, 28, 54, 80, 106, 132, 158],
+      [6, 32, 58, 84, 110, 136, 162],
+      [6, 26, 54, 82, 110, 138, 166],
+      [6, 30, 58, 86, 114, 142, 170]
+    ];
+    var G15 = (1 << 10) | (1 << 8) | (1 << 5) | (1 << 4) | (1 << 2) | (1 << 1) | (1 << 0);
+    var G18 = (1 << 12) | (1 << 11) | (1 << 10) | (1 << 9) | (1 << 8) | (1 << 5) | (1 << 2) | (1 << 0);
+    var G15_MASK = (1 << 14) | (1 << 12) | (1 << 10) | (1 << 4) | (1 << 1);
+
+    var _this = {};
+
+    var getBCHDigit = function(data) {
+      var digit = 0;
+      while (data != 0) {
+        digit += 1;
+        data >>>= 1;
+      }
+      return digit;
+    };
+
+    _this.getBCHTypeInfo = function(data) {
+      var d = data << 10;
+      while (getBCHDigit(d) - getBCHDigit(G15) >= 0) {
+        d ^= (G15 << (getBCHDigit(d) - getBCHDigit(G15) ) );
+      }
+      return ( (data << 10) | d) ^ G15_MASK;
+    };
+
+    _this.getBCHTypeNumber = function(data) {
+      var d = data << 12;
+      while (getBCHDigit(d) - getBCHDigit(G18) >= 0) {
+        d ^= (G18 << (getBCHDigit(d) - getBCHDigit(G18) ) );
+      }
+      return (data << 12) | d;
+    };
+
+    _this.getPatternPosition = function(typeNumber) {
+      return PATTERN_POSITION_TABLE[typeNumber - 1];
+    };
+
+    _this.getMaskFunction = function(maskPattern) {
+
+      switch (maskPattern) {
+
+      case QRMaskPattern.PATTERN000 :
+        return function(i, j) { return (i + j) % 2 == 0; };
+      case QRMaskPattern.PATTERN001 :
+        return function(i, j) { return i % 2 == 0; };
+      case QRMaskPattern.PATTERN010 :
+        return function(i, j) { return j % 3 == 0; };
+      case QRMaskPattern.PATTERN011 :
+        return function(i, j) { return (i + j) % 3 == 0; };
+      case QRMaskPattern.PATTERN100 :
+        return function(i, j) { return (Math.floor(i / 2) + Math.floor(j / 3) ) % 2 == 0; };
+      case QRMaskPattern.PATTERN101 :
+        return function(i, j) { return (i * j) % 2 + (i * j) % 3 == 0; };
+      case QRMaskPattern.PATTERN110 :
+        return function(i, j) { return ( (i * j) % 2 + (i * j) % 3) % 2 == 0; };
+      case QRMaskPattern.PATTERN111 :
+        return function(i, j) { return ( (i * j) % 3 + (i + j) % 2) % 2 == 0; };
+
+      default :
+        throw 'bad maskPattern:' + maskPattern;
+      }
+    };
+
+    _this.getErrorCorrectPolynomial = function(errorCorrectLength) {
+      var a = qrPolynomial([1], 0);
+      for (var i = 0; i < errorCorrectLength; i += 1) {
+        a = a.multiply(qrPolynomial([1, QRMath.gexp(i)], 0) );
+      }
+      return a;
+    };
+
+    _this.getLengthInBits = function(mode, type) {
+
+      if (1 <= type && type < 10) {
+
+        // 1 - 9
+
+        switch(mode) {
+        case QRMode.MODE_NUMBER    : return 10;
+        case QRMode.MODE_ALPHA_NUM : return 9;
+        case QRMode.MODE_8BIT_BYTE : return 8;
+        case QRMode.MODE_KANJI     : return 8;
+        default :
+          throw 'mode:' + mode;
+        }
+
+      } else if (type < 27) {
+
+        // 10 - 26
+
+        switch(mode) {
+        case QRMode.MODE_NUMBER    : return 12;
+        case QRMode.MODE_ALPHA_NUM : return 11;
+        case QRMode.MODE_8BIT_BYTE : return 16;
+        case QRMode.MODE_KANJI     : return 10;
+        default :
+          throw 'mode:' + mode;
+        }
+
+      } else if (type < 41) {
+
+        // 27 - 40
+
+        switch(mode) {
+        case QRMode.MODE_NUMBER    : return 14;
+        case QRMode.MODE_ALPHA_NUM : return 13;
+        case QRMode.MODE_8BIT_BYTE : return 16;
+        case QRMode.MODE_KANJI     : return 12;
+        default :
+          throw 'mode:' + mode;
+        }
+
+      } else {
+        throw 'type:' + type;
+      }
+    };
+
+    _this.getLostPoint = function(qrcode) {
+
+      var moduleCount = qrcode.getModuleCount();
+
+      var lostPoint = 0;
+
+      // LEVEL1
+
+      for (var row = 0; row < moduleCount; row += 1) {
+        for (var col = 0; col < moduleCount; col += 1) {
+
+          var sameCount = 0;
+          var dark = qrcode.isDark(row, col);
+
+          for (var r = -1; r <= 1; r += 1) {
+
+            if (row + r < 0 || moduleCount <= row + r) {
+              continue;
+            }
+
+            for (var c = -1; c <= 1; c += 1) {
+
+              if (col + c < 0 || moduleCount <= col + c) {
+                continue;
+              }
+
+              if (r == 0 && c == 0) {
+                continue;
+              }
+
+              if (dark == qrcode.isDark(row + r, col + c) ) {
+                sameCount += 1;
+              }
+            }
+          }
+
+          if (sameCount > 5) {
+            lostPoint += (3 + sameCount - 5);
+          }
+        }
+      };
+
+      // LEVEL2
+
+      for (var row = 0; row < moduleCount - 1; row += 1) {
+        for (var col = 0; col < moduleCount - 1; col += 1) {
+          var count = 0;
+          if (qrcode.isDark(row, col) ) count += 1;
+          if (qrcode.isDark(row + 1, col) ) count += 1;
+          if (qrcode.isDark(row, col + 1) ) count += 1;
+          if (qrcode.isDark(row + 1, col + 1) ) count += 1;
+          if (count == 0 || count == 4) {
+            lostPoint += 3;
+          }
+        }
+      }
+
+      // LEVEL3
+
+      for (var row = 0; row < moduleCount; row += 1) {
+        for (var col = 0; col < moduleCount - 6; col += 1) {
+          if (qrcode.isDark(row, col)
+              && !qrcode.isDark(row, col + 1)
+              &&  qrcode.isDark(row, col + 2)
+              &&  qrcode.isDark(row, col + 3)
+              &&  qrcode.isDark(row, col + 4)
+              && !qrcode.isDark(row, col + 5)
+              &&  qrcode.isDark(row, col + 6) ) {
+            lostPoint += 40;
+          }
+        }
+      }
+
+      for (var col = 0; col < moduleCount; col += 1) {
+        for (var row = 0; row < moduleCount - 6; row += 1) {
+          if (qrcode.isDark(row, col)
+              && !qrcode.isDark(row + 1, col)
+              &&  qrcode.isDark(row + 2, col)
+              &&  qrcode.isDark(row + 3, col)
+              &&  qrcode.isDark(row + 4, col)
+              && !qrcode.isDark(row + 5, col)
+              &&  qrcode.isDark(row + 6, col) ) {
+            lostPoint += 40;
+          }
+        }
+      }
+
+      // LEVEL4
+
+      var darkCount = 0;
+
+      for (var col = 0; col < moduleCount; col += 1) {
+        for (var row = 0; row < moduleCount; row += 1) {
+          if (qrcode.isDark(row, col) ) {
+            darkCount += 1;
+          }
+        }
+      }
+
+      var ratio = Math.abs(100 * darkCount / moduleCount / moduleCount - 50) / 5;
+      lostPoint += ratio * 10;
+
+      return lostPoint;
+    };
+
+    return _this;
+  }();
+
+  //---------------------------------------------------------------------
+  // QRMath
+  //---------------------------------------------------------------------
+
+  var QRMath = function() {
+
+    var EXP_TABLE = new Array(256);
+    var LOG_TABLE = new Array(256);
+
+    // initialize tables
+    for (var i = 0; i < 8; i += 1) {
+      EXP_TABLE[i] = 1 << i;
+    }
+    for (var i = 8; i < 256; i += 1) {
+      EXP_TABLE[i] = EXP_TABLE[i - 4]
+        ^ EXP_TABLE[i - 5]
+        ^ EXP_TABLE[i - 6]
+        ^ EXP_TABLE[i - 8];
+    }
+    for (var i = 0; i < 255; i += 1) {
+      LOG_TABLE[EXP_TABLE[i] ] = i;
+    }
+
+    var _this = {};
+
+    _this.glog = function(n) {
+
+      if (n < 1) {
+        throw 'glog(' + n + ')';
+      }
+
+      return LOG_TABLE[n];
+    };
+
+    _this.gexp = function(n) {
+
+      while (n < 0) {
+        n += 255;
+      }
+
+      while (n >= 256) {
+        n -= 255;
+      }
+
+      return EXP_TABLE[n];
+    };
+
+    return _this;
+  }();
+
+  //---------------------------------------------------------------------
+  // qrPolynomial
+  //---------------------------------------------------------------------
+
+  function qrPolynomial(num, shift) {
+
+    if (typeof num.length == 'undefined') {
+      throw num.length + '/' + shift;
+    }
+
+    var _num = function() {
+      var offset = 0;
+      while (offset < num.length && num[offset] == 0) {
+        offset += 1;
+      }
+      var _num = new Array(num.length - offset + shift);
+      for (var i = 0; i < num.length - offset; i += 1) {
+        _num[i] = num[i + offset];
+      }
+      return _num;
+    }();
+
+    var _this = {};
+
+    _this.getAt = function(index) {
+      return _num[index];
+    };
+
+    _this.getLength = function() {
+      return _num.length;
+    };
+
+    _this.multiply = function(e) {
+
+      var num = new Array(_this.getLength() + e.getLength() - 1);
+
+      for (var i = 0; i < _this.getLength(); i += 1) {
+        for (var j = 0; j < e.getLength(); j += 1) {
+          num[i + j] ^= QRMath.gexp(QRMath.glog(_this.getAt(i) ) + QRMath.glog(e.getAt(j) ) );
+        }
+      }
+
+      return qrPolynomial(num, 0);
+    };
+
+    _this.mod = function(e) {
+
+      if (_this.getLength() - e.getLength() < 0) {
+        return _this;
+      }
+
+      var ratio = QRMath.glog(_this.getAt(0) ) - QRMath.glog(e.getAt(0) );
+
+      var num = new Array(_this.getLength() );
+      for (var i = 0; i < _this.getLength(); i += 1) {
+        num[i] = _this.getAt(i);
+      }
+
+      for (var i = 0; i < e.getLength(); i += 1) {
+        num[i] ^= QRMath.gexp(QRMath.glog(e.getAt(i) ) + ratio);
+      }
+
+      // recursive call
+      return qrPolynomial(num, 0).mod(e);
+    };
+
+    return _this;
+  };
+
+  //---------------------------------------------------------------------
+  // QRRSBlock
+  //---------------------------------------------------------------------
+
+  var QRRSBlock = function() {
+
+    var RS_BLOCK_TABLE = [
+
+      // L
+      // M
+      // Q
+      // H
+
+      // 1
+      [1, 26, 19],
+      [1, 26, 16],
+      [1, 26, 13],
+      [1, 26, 9],
+
+      // 2
+      [1, 44, 34],
+      [1, 44, 28],
+      [1, 44, 22],
+      [1, 44, 16],
+
+      // 3
+      [1, 70, 55],
+      [1, 70, 44],
+      [2, 35, 17],
+      [2, 35, 13],
+
+      // 4
+      [1, 100, 80],
+      [2, 50, 32],
+      [2, 50, 24],
+      [4, 25, 9],
+
+      // 5
+      [1, 134, 108],
+      [2, 67, 43],
+      [2, 33, 15, 2, 34, 16],
+      [2, 33, 11, 2, 34, 12],
+
+      // 6
+      [2, 86, 68],
+      [4, 43, 27],
+      [4, 43, 19],
+      [4, 43, 15],
+
+      // 7
+      [2, 98, 78],
+      [4, 49, 31],
+      [2, 32, 14, 4, 33, 15],
+      [4, 39, 13, 1, 40, 14],
+
+      // 8
+      [2, 121, 97],
+      [2, 60, 38, 2, 61, 39],
+      [4, 40, 18, 2, 41, 19],
+      [4, 40, 14, 2, 41, 15],
+
+      // 9
+      [2, 146, 116],
+      [3, 58, 36, 2, 59, 37],
+      [4, 36, 16, 4, 37, 17],
+      [4, 36, 12, 4, 37, 13],
+
+      // 10
+      [2, 86, 68, 2, 87, 69],
+      [4, 69, 43, 1, 70, 44],
+      [6, 43, 19, 2, 44, 20],
+      [6, 43, 15, 2, 44, 16],
+
+      // 11
+      [4, 101, 81],
+      [1, 80, 50, 4, 81, 51],
+      [4, 50, 22, 4, 51, 23],
+      [3, 36, 12, 8, 37, 13],
+
+      // 12
+      [2, 116, 92, 2, 117, 93],
+      [6, 58, 36, 2, 59, 37],
+      [4, 46, 20, 6, 47, 21],
+      [7, 42, 14, 4, 43, 15],
+
+      // 13
+      [4, 133, 107],
+      [8, 59, 37, 1, 60, 38],
+      [8, 44, 20, 4, 45, 21],
+      [12, 33, 11, 4, 34, 12],
+
+      // 14
+      [3, 145, 115, 1, 146, 116],
+      [4, 64, 40, 5, 65, 41],
+      [11, 36, 16, 5, 37, 17],
+      [11, 36, 12, 5, 37, 13],
+
+      // 15
+      [5, 109, 87, 1, 110, 88],
+      [5, 65, 41, 5, 66, 42],
+      [5, 54, 24, 7, 55, 25],
+      [11, 36, 12, 7, 37, 13],
+
+      // 16
+      [5, 122, 98, 1, 123, 99],
+      [7, 73, 45, 3, 74, 46],
+      [15, 43, 19, 2, 44, 20],
+      [3, 45, 15, 13, 46, 16],
+
+      // 17
+      [1, 135, 107, 5, 136, 108],
+      [10, 74, 46, 1, 75, 47],
+      [1, 50, 22, 15, 51, 23],
+      [2, 42, 14, 17, 43, 15],
+
+      // 18
+      [5, 150, 120, 1, 151, 121],
+      [9, 69, 43, 4, 70, 44],
+      [17, 50, 22, 1, 51, 23],
+      [2, 42, 14, 19, 43, 15],
+
+      // 19
+      [3, 141, 113, 4, 142, 114],
+      [3, 70, 44, 11, 71, 45],
+      [17, 47, 21, 4, 48, 22],
+      [9, 39, 13, 16, 40, 14],
+
+      // 20
+      [3, 135, 107, 5, 136, 108],
+      [3, 67, 41, 13, 68, 42],
+      [15, 54, 24, 5, 55, 25],
+      [15, 43, 15, 10, 44, 16],
+
+      // 21
+      [4, 144, 116, 4, 145, 117],
+      [17, 68, 42],
+      [17, 50, 22, 6, 51, 23],
+      [19, 46, 16, 6, 47, 17],
+
+      // 22
+      [2, 139, 111, 7, 140, 112],
+      [17, 74, 46],
+      [7, 54, 24, 16, 55, 25],
+      [34, 37, 13],
+
+      // 23
+      [4, 151, 121, 5, 152, 122],
+      [4, 75, 47, 14, 76, 48],
+      [11, 54, 24, 14, 55, 25],
+      [16, 45, 15, 14, 46, 16],
+
+      // 24
+      [6, 147, 117, 4, 148, 118],
+      [6, 73, 45, 14, 74, 46],
+      [11, 54, 24, 16, 55, 25],
+      [30, 46, 16, 2, 47, 17],
+
+      // 25
+      [8, 132, 106, 4, 133, 107],
+      [8, 75, 47, 13, 76, 48],
+      [7, 54, 24, 22, 55, 25],
+      [22, 45, 15, 13, 46, 16],
+
+      // 26
+      [10, 142, 114, 2, 143, 115],
+      [19, 74, 46, 4, 75, 47],
+      [28, 50, 22, 6, 51, 23],
+      [33, 46, 16, 4, 47, 17],
+
+      // 27
+      [8, 152, 122, 4, 153, 123],
+      [22, 73, 45, 3, 74, 46],
+      [8, 53, 23, 26, 54, 24],
+      [12, 45, 15, 28, 46, 16],
+
+      // 28
+      [3, 147, 117, 10, 148, 118],
+      [3, 73, 45, 23, 74, 46],
+      [4, 54, 24, 31, 55, 25],
+      [11, 45, 15, 31, 46, 16],
+
+      // 29
+      [7, 146, 116, 7, 147, 117],
+      [21, 73, 45, 7, 74, 46],
+      [1, 53, 23, 37, 54, 24],
+      [19, 45, 15, 26, 46, 16],
+
+      // 30
+      [5, 145, 115, 10, 146, 116],
+      [19, 75, 47, 10, 76, 48],
+      [15, 54, 24, 25, 55, 25],
+      [23, 45, 15, 25, 46, 16],
+
+      // 31
+      [13, 145, 115, 3, 146, 116],
+      [2, 74, 46, 29, 75, 47],
+      [42, 54, 24, 1, 55, 25],
+      [23, 45, 15, 28, 46, 16],
+
+      // 32
+      [17, 145, 115],
+      [10, 74, 46, 23, 75, 47],
+      [10, 54, 24, 35, 55, 25],
+      [19, 45, 15, 35, 46, 16],
+
+      // 33
+      [17, 145, 115, 1, 146, 116],
+      [14, 74, 46, 21, 75, 47],
+      [29, 54, 24, 19, 55, 25],
+      [11, 45, 15, 46, 46, 16],
+
+      // 34
+      [13, 145, 115, 6, 146, 116],
+      [14, 74, 46, 23, 75, 47],
+      [44, 54, 24, 7, 55, 25],
+      [59, 46, 16, 1, 47, 17],
+
+      // 35
+      [12, 151, 121, 7, 152, 122],
+      [12, 75, 47, 26, 76, 48],
+      [39, 54, 24, 14, 55, 25],
+      [22, 45, 15, 41, 46, 16],
+
+      // 36
+      [6, 151, 121, 14, 152, 122],
+      [6, 75, 47, 34, 76, 48],
+      [46, 54, 24, 10, 55, 25],
+      [2, 45, 15, 64, 46, 16],
+
+      // 37
+      [17, 152, 122, 4, 153, 123],
+      [29, 74, 46, 14, 75, 47],
+      [49, 54, 24, 10, 55, 25],
+      [24, 45, 15, 46, 46, 16],
+
+      // 38
+      [4, 152, 122, 18, 153, 123],
+      [13, 74, 46, 32, 75, 47],
+      [48, 54, 24, 14, 55, 25],
+      [42, 45, 15, 32, 46, 16],
+
+      // 39
+      [20, 147, 117, 4, 148, 118],
+      [40, 75, 47, 7, 76, 48],
+      [43, 54, 24, 22, 55, 25],
+      [10, 45, 15, 67, 46, 16],
+
+      // 40
+      [19, 148, 118, 6, 149, 119],
+      [18, 75, 47, 31, 76, 48],
+      [34, 54, 24, 34, 55, 25],
+      [20, 45, 15, 61, 46, 16]
+    ];
+
+    var qrRSBlock = function(totalCount, dataCount) {
+      var _this = {};
+      _this.totalCount = totalCount;
+      _this.dataCount = dataCount;
+      return _this;
+    };
+
+    var _this = {};
+
+    var getRsBlockTable = function(typeNumber, errorCorrectionLevel) {
+
+      switch(errorCorrectionLevel) {
+      case QRErrorCorrectionLevel.L :
+        return RS_BLOCK_TABLE[(typeNumber - 1) * 4 + 0];
+      case QRErrorCorrectionLevel.M :
+        return RS_BLOCK_TABLE[(typeNumber - 1) * 4 + 1];
+      case QRErrorCorrectionLevel.Q :
+        return RS_BLOCK_TABLE[(typeNumber - 1) * 4 + 2];
+      case QRErrorCorrectionLevel.H :
+        return RS_BLOCK_TABLE[(typeNumber - 1) * 4 + 3];
+      default :
+        return undefined;
+      }
+    };
+
+    _this.getRSBlocks = function(typeNumber, errorCorrectionLevel) {
+
+      var rsBlock = getRsBlockTable(typeNumber, errorCorrectionLevel);
+
+      if (typeof rsBlock == 'undefined') {
+        throw 'bad rs block @ typeNumber:' + typeNumber +
+            '/errorCorrectionLevel:' + errorCorrectionLevel;
+      }
+
+      var length = rsBlock.length / 3;
+
+      var list = [];
+
+      for (var i = 0; i < length; i += 1) {
+
+        var count = rsBlock[i * 3 + 0];
+        var totalCount = rsBlock[i * 3 + 1];
+        var dataCount = rsBlock[i * 3 + 2];
+
+        for (var j = 0; j < count; j += 1) {
+          list.push(qrRSBlock(totalCount, dataCount) );
+        }
+      }
+
+      return list;
+    };
+
+    return _this;
+  }();
+
+  //---------------------------------------------------------------------
+  // qrBitBuffer
+  //---------------------------------------------------------------------
+
+  var qrBitBuffer = function() {
+
+    var _buffer = [];
+    var _length = 0;
+
+    var _this = {};
+
+    _this.getBuffer = function() {
+      return _buffer;
+    };
+
+    _this.getAt = function(index) {
+      var bufIndex = Math.floor(index / 8);
+      return ( (_buffer[bufIndex] >>> (7 - index % 8) ) & 1) == 1;
+    };
+
+    _this.put = function(num, length) {
+      for (var i = 0; i < length; i += 1) {
+        _this.putBit( ( (num >>> (length - i - 1) ) & 1) == 1);
+      }
+    };
+
+    _this.getLengthInBits = function() {
+      return _length;
+    };
+
+    _this.putBit = function(bit) {
+
+      var bufIndex = Math.floor(_length / 8);
+      if (_buffer.length <= bufIndex) {
+        _buffer.push(0);
+      }
+
+      if (bit) {
+        _buffer[bufIndex] |= (0x80 >>> (_length % 8) );
+      }
+
+      _length += 1;
+    };
+
+    return _this;
+  };
+
+  //---------------------------------------------------------------------
+  // qrNumber
+  //---------------------------------------------------------------------
+
+  var qrNumber = function(data) {
+
+    var _mode = QRMode.MODE_NUMBER;
+    var _data = data;
+
+    var _this = {};
+
+    _this.getMode = function() {
+      return _mode;
+    };
+
+    _this.getLength = function(buffer) {
+      return _data.length;
+    };
+
+    _this.write = function(buffer) {
+
+      var data = _data;
+
+      var i = 0;
+
+      while (i + 2 < data.length) {
+        buffer.put(strToNum(data.substring(i, i + 3) ), 10);
+        i += 3;
+      }
+
+      if (i < data.length) {
+        if (data.length - i == 1) {
+          buffer.put(strToNum(data.substring(i, i + 1) ), 4);
+        } else if (data.length - i == 2) {
+          buffer.put(strToNum(data.substring(i, i + 2) ), 7);
+        }
+      }
+    };
+
+    var strToNum = function(s) {
+      var num = 0;
+      for (var i = 0; i < s.length; i += 1) {
+        num = num * 10 + chatToNum(s.charAt(i) );
+      }
+      return num;
+    };
+
+    var chatToNum = function(c) {
+      if ('0' <= c && c <= '9') {
+        return c.charCodeAt(0) - '0'.charCodeAt(0);
+      }
+      throw 'illegal char :' + c;
+    };
+
+    return _this;
+  };
+
+  //---------------------------------------------------------------------
+  // qrAlphaNum
+  //---------------------------------------------------------------------
+
+  var qrAlphaNum = function(data) {
+
+    var _mode = QRMode.MODE_ALPHA_NUM;
+    var _data = data;
+
+    var _this = {};
+
+    _this.getMode = function() {
+      return _mode;
+    };
+
+    _this.getLength = function(buffer) {
+      return _data.length;
+    };
+
+    _this.write = function(buffer) {
+
+      var s = _data;
+
+      var i = 0;
+
+      while (i + 1 < s.length) {
+        buffer.put(
+          getCode(s.charAt(i) ) * 45 +
+          getCode(s.charAt(i + 1) ), 11);
+        i += 2;
+      }
+
+      if (i < s.length) {
+        buffer.put(getCode(s.charAt(i) ), 6);
+      }
+    };
+
+    var getCode = function(c) {
+
+      if ('0' <= c && c <= '9') {
+        return c.charCodeAt(0) - '0'.charCodeAt(0);
+      } else if ('A' <= c && c <= 'Z') {
+        return c.charCodeAt(0) - 'A'.charCodeAt(0) + 10;
+      } else {
+        switch (c) {
+        case ' ' : return 36;
+        case '$' : return 37;
+        case '%' : return 38;
+        case '*' : return 39;
+        case '+' : return 40;
+        case '-' : return 41;
+        case '.' : return 42;
+        case '/' : return 43;
+        case ':' : return 44;
+        default :
+          throw 'illegal char :' + c;
+        }
+      }
+    };
+
+    return _this;
+  };
+
+  //---------------------------------------------------------------------
+  // qr8BitByte
+  //---------------------------------------------------------------------
+
+  var qr8BitByte = function(data) {
+
+    var _mode = QRMode.MODE_8BIT_BYTE;
+    var _data = data;
+    var _bytes = qrcode.stringToBytes(data);
+
+    var _this = {};
+
+    _this.getMode = function() {
+      return _mode;
+    };
+
+    _this.getLength = function(buffer) {
+      return _bytes.length;
+    };
+
+    _this.write = function(buffer) {
+      for (var i = 0; i < _bytes.length; i += 1) {
+        buffer.put(_bytes[i], 8);
+      }
+    };
+
+    return _this;
+  };
+
+  //---------------------------------------------------------------------
+  // qrKanji
+  //---------------------------------------------------------------------
+
+  var qrKanji = function(data) {
+
+    var _mode = QRMode.MODE_KANJI;
+    var _data = data;
+
+    var stringToBytes = qrcode.stringToBytesFuncs['SJIS'];
+    if (!stringToBytes) {
+      throw 'sjis not supported.';
+    }
+    !function(c, code) {
+      // self test for sjis support.
+      var test = stringToBytes(c);
+      if (test.length != 2 || ( (test[0] << 8) | test[1]) != code) {
+        throw 'sjis not supported.';
+      }
+    }('\u53cb', 0x9746);
+
+    var _bytes = stringToBytes(data);
+
+    var _this = {};
+
+    _this.getMode = function() {
+      return _mode;
+    };
+
+    _this.getLength = function(buffer) {
+      return ~~(_bytes.length / 2);
+    };
+
+    _this.write = function(buffer) {
+
+      var data = _bytes;
+
+      var i = 0;
+
+      while (i + 1 < data.length) {
+
+        var c = ( (0xff & data[i]) << 8) | (0xff & data[i + 1]);
+
+        if (0x8140 <= c && c <= 0x9FFC) {
+          c -= 0x8140;
+        } else if (0xE040 <= c && c <= 0xEBBF) {
+          c -= 0xC140;
+        } else {
+          throw 'illegal char at ' + (i + 1) + '/' + c;
+        }
+
+        c = ( (c >>> 8) & 0xff) * 0xC0 + (c & 0xff);
+
+        buffer.put(c, 13);
+
+        i += 2;
+      }
+
+      if (i < data.length) {
+        throw 'illegal char at ' + (i + 1);
+      }
+    };
+
+    return _this;
+  };
+
+  //=====================================================================
+  // GIF Support etc.
+  //
+
+  //---------------------------------------------------------------------
+  // byteArrayOutputStream
+  //---------------------------------------------------------------------
+
+  var byteArrayOutputStream = function() {
+
+    var _bytes = [];
+
+    var _this = {};
+
+    _this.writeByte = function(b) {
+      _bytes.push(b & 0xff);
+    };
+
+    _this.writeShort = function(i) {
+      _this.writeByte(i);
+      _this.writeByte(i >>> 8);
+    };
+
+    _this.writeBytes = function(b, off, len) {
+      off = off || 0;
+      len = len || b.length;
+      for (var i = 0; i < len; i += 1) {
+        _this.writeByte(b[i + off]);
+      }
+    };
+
+    _this.writeString = function(s) {
+      for (var i = 0; i < s.length; i += 1) {
+        _this.writeByte(s.charCodeAt(i) );
+      }
+    };
+
+    _this.toByteArray = function() {
+      return _bytes;
+    };
+
+    _this.toString = function() {
+      var s = '';
+      s += '[';
+      for (var i = 0; i < _bytes.length; i += 1) {
+        if (i > 0) {
+          s += ',';
+        }
+        s += _bytes[i];
+      }
+      s += ']';
+      return s;
+    };
+
+    return _this;
+  };
+
+  //---------------------------------------------------------------------
+  // base64EncodeOutputStream
+  //---------------------------------------------------------------------
+
+  var base64EncodeOutputStream = function() {
+
+    var _buffer = 0;
+    var _buflen = 0;
+    var _length = 0;
+    var _base64 = '';
+
+    var _this = {};
+
+    var writeEncoded = function(b) {
+      _base64 += String.fromCharCode(encode(b & 0x3f) );
+    };
+
+    var encode = function(n) {
+      if (n < 0) {
+        // error.
+      } else if (n < 26) {
+        return 0x41 + n;
+      } else if (n < 52) {
+        return 0x61 + (n - 26);
+      } else if (n < 62) {
+        return 0x30 + (n - 52);
+      } else if (n == 62) {
+        return 0x2b;
+      } else if (n == 63) {
+        return 0x2f;
+      }
+      throw 'n:' + n;
+    };
+
+    _this.writeByte = function(n) {
+
+      _buffer = (_buffer << 8) | (n & 0xff);
+      _buflen += 8;
+      _length += 1;
+
+      while (_buflen >= 6) {
+        writeEncoded(_buffer >>> (_buflen - 6) );
+        _buflen -= 6;
+      }
+    };
+
+    _this.flush = function() {
+
+      if (_buflen > 0) {
+        writeEncoded(_buffer << (6 - _buflen) );
+        _buffer = 0;
+        _buflen = 0;
+      }
+
+      if (_length % 3 != 0) {
+        // padding
+        var padlen = 3 - _length % 3;
+        for (var i = 0; i < padlen; i += 1) {
+          _base64 += '=';
+        }
+      }
+    };
+
+    _this.toString = function() {
+      return _base64;
+    };
+
+    return _this;
+  };
+
+  //---------------------------------------------------------------------
+  // base64DecodeInputStream
+  //---------------------------------------------------------------------
+
+  var base64DecodeInputStream = function(str) {
+
+    var _str = str;
+    var _pos = 0;
+    var _buffer = 0;
+    var _buflen = 0;
+
+    var _this = {};
+
+    _this.read = function() {
+
+      while (_buflen < 8) {
+
+        if (_pos >= _str.length) {
+          if (_buflen == 0) {
+            return -1;
+          }
+          throw 'unexpected end of file./' + _buflen;
+        }
+
+        var c = _str.charAt(_pos);
+        _pos += 1;
+
+        if (c == '=') {
+          _buflen = 0;
+          return -1;
+        } else if (c.match(/^\s$/) ) {
+          // ignore if whitespace.
+          continue;
+        }
+
+        _buffer = (_buffer << 6) | decode(c.charCodeAt(0) );
+        _buflen += 6;
+      }
+
+      var n = (_buffer >>> (_buflen - 8) ) & 0xff;
+      _buflen -= 8;
+      return n;
+    };
+
+    var decode = function(c) {
+      if (0x41 <= c && c <= 0x5a) {
+        return c - 0x41;
+      } else if (0x61 <= c && c <= 0x7a) {
+        return c - 0x61 + 26;
+      } else if (0x30 <= c && c <= 0x39) {
+        return c - 0x30 + 52;
+      } else if (c == 0x2b) {
+        return 62;
+      } else if (c == 0x2f) {
+        return 63;
+      } else {
+        throw 'c:' + c;
+      }
+    };
+
+    return _this;
+  };
+
+  //---------------------------------------------------------------------
+  // gifImage (B/W)
+  //---------------------------------------------------------------------
+
+  var gifImage = function(width, height) {
+
+    var _width = width;
+    var _height = height;
+    var _data = new Array(width * height);
+
+    var _this = {};
+
+    _this.setPixel = function(x, y, pixel) {
+      _data[y * _width + x] = pixel;
+    };
+
+    _this.write = function(out) {
+
+      //---------------------------------
+      // GIF Signature
+
+      out.writeString('GIF87a');
+
+      //---------------------------------
+      // Screen Descriptor
+
+      out.writeShort(_width);
+      out.writeShort(_height);
+
+      out.writeByte(0x80); // 2bit
+      out.writeByte(0);
+      out.writeByte(0);
+
+      //---------------------------------
+      // Global Color Map
+
+      // black
+      out.writeByte(0x00);
+      out.writeByte(0x00);
+      out.writeByte(0x00);
+
+      // white
+      out.writeByte(0xff);
+      out.writeByte(0xff);
+      out.writeByte(0xff);
+
+      //---------------------------------
+      // Image Descriptor
+
+      out.writeString(',');
+      out.writeShort(0);
+      out.writeShort(0);
+      out.writeShort(_width);
+      out.writeShort(_height);
+      out.writeByte(0);
+
+      //---------------------------------
+      // Local Color Map
+
+      //---------------------------------
+      // Raster Data
+
+      var lzwMinCodeSize = 2;
+      var raster = getLZWRaster(lzwMinCodeSize);
+
+      out.writeByte(lzwMinCodeSize);
+
+      var offset = 0;
+
+      while (raster.length - offset > 255) {
+        out.writeByte(255);
+        out.writeBytes(raster, offset, 255);
+        offset += 255;
+      }
+
+      out.writeByte(raster.length - offset);
+      out.writeBytes(raster, offset, raster.length - offset);
+      out.writeByte(0x00);
+
+      //---------------------------------
+      // GIF Terminator
+      out.writeString(';');
+    };
+
+    var bitOutputStream = function(out) {
+
+      var _out = out;
+      var _bitLength = 0;
+      var _bitBuffer = 0;
+
+      var _this = {};
+
+      _this.write = function(data, length) {
+
+        if ( (data >>> length) != 0) {
+          throw 'length over';
+        }
+
+        while (_bitLength + length >= 8) {
+          _out.writeByte(0xff & ( (data << _bitLength) | _bitBuffer) );
+          length -= (8 - _bitLength);
+          data >>>= (8 - _bitLength);
+          _bitBuffer = 0;
+          _bitLength = 0;
+        }
+
+        _bitBuffer = (data << _bitLength) | _bitBuffer;
+        _bitLength = _bitLength + length;
+      };
+
+      _this.flush = function() {
+        if (_bitLength > 0) {
+          _out.writeByte(_bitBuffer);
+        }
+      };
+
+      return _this;
+    };
+
+    var getLZWRaster = function(lzwMinCodeSize) {
+
+      var clearCode = 1 << lzwMinCodeSize;
+      var endCode = (1 << lzwMinCodeSize) + 1;
+      var bitLength = lzwMinCodeSize + 1;
+
+      // Setup LZWTable
+      var table = lzwTable();
+
+      for (var i = 0; i < clearCode; i += 1) {
+        table.add(String.fromCharCode(i) );
+      }
+      table.add(String.fromCharCode(clearCode) );
+      table.add(String.fromCharCode(endCode) );
+
+      var byteOut = byteArrayOutputStream();
+      var bitOut = bitOutputStream(byteOut);
+
+      // clear code
+      bitOut.write(clearCode, bitLength);
+
+      var dataIndex = 0;
+
+      var s = String.fromCharCode(_data[dataIndex]);
+      dataIndex += 1;
+
+      while (dataIndex < _data.length) {
+
+        var c = String.fromCharCode(_data[dataIndex]);
+        dataIndex += 1;
+
+        if (table.contains(s + c) ) {
+
+          s = s + c;
+
+        } else {
+
+          bitOut.write(table.indexOf(s), bitLength);
+
+          if (table.size() < 0xfff) {
+
+            if (table.size() == (1 << bitLength) ) {
+              bitLength += 1;
+            }
+
+            table.add(s + c);
+          }
+
+          s = c;
+        }
+      }
+
+      bitOut.write(table.indexOf(s), bitLength);
+
+      // end code
+      bitOut.write(endCode, bitLength);
+
+      bitOut.flush();
+
+      return byteOut.toByteArray();
+    };
+
+    var lzwTable = function() {
+
+      var _map = {};
+      var _size = 0;
+
+      var _this = {};
+
+      _this.add = function(key) {
+        if (_this.contains(key) ) {
+          throw 'dup key:' + key;
+        }
+        _map[key] = _size;
+        _size += 1;
+      };
+
+      _this.size = function() {
+        return _size;
+      };
+
+      _this.indexOf = function(key) {
+        return _map[key];
+      };
+
+      _this.contains = function(key) {
+        return typeof _map[key] != 'undefined';
+      };
+
+      return _this;
+    };
+
+    return _this;
+  };
+
+  var createDataURL = function(width, height, getPixel) {
+    var gif = gifImage(width, height);
+    for (var y = 0; y < height; y += 1) {
+      for (var x = 0; x < width; x += 1) {
+        gif.setPixel(x, y, getPixel(x, y) );
+      }
+    }
+
+    var b = byteArrayOutputStream();
+    gif.write(b);
+
+    var base64 = base64EncodeOutputStream();
+    var bytes = b.toByteArray();
+    for (var i = 0; i < bytes.length; i += 1) {
+      base64.writeByte(bytes[i]);
+    }
+    base64.flush();
+
+    return 'data:image/gif;base64,' + base64;
+  };
+
+  //---------------------------------------------------------------------
+  // returns qrcode function.
+
+  return qrcode;
+}();
+
+// multibyte support
+!function() {
+
+  qrcode.stringToBytesFuncs['UTF-8'] = function(s) {
+    // http://stackoverflow.com/questions/18729405/how-to-convert-utf8-string-to-byte-array
+    function toUTF8Array(str) {
+      var utf8 = [];
+      for (var i=0; i < str.length; i++) {
+        var charcode = str.charCodeAt(i);
+        if (charcode < 0x80) utf8.push(charcode);
+        else if (charcode < 0x800) {
+          utf8.push(0xc0 | (charcode >> 6),
+              0x80 | (charcode & 0x3f));
+        }
+        else if (charcode < 0xd800 || charcode >= 0xe000) {
+          utf8.push(0xe0 | (charcode >> 12),
+              0x80 | ((charcode>>6) & 0x3f),
+              0x80 | (charcode & 0x3f));
+        }
+        // surrogate pair
+        else {
+          i++;
+          // UTF-16 encodes 0x10000-0x10FFFF by
+          // subtracting 0x10000 and splitting the
+          // 20 bits of 0x0-0xFFFFF into two halves
+          charcode = 0x10000 + (((charcode & 0x3ff)<<10)
+            | (str.charCodeAt(i) & 0x3ff));
+          utf8.push(0xf0 | (charcode >>18),
+              0x80 | ((charcode>>12) & 0x3f),
+              0x80 | ((charcode>>6) & 0x3f),
+              0x80 | (charcode & 0x3f));
+        }
+      }
+      return utf8;
+    }
+    return toUTF8Array(s);
+  };
+
+}();
+</script>
 
 <style>
   :root{
@@ -635,6 +2926,39 @@
     padding:14px;background:#FFF9EC;border-bottom:1px solid #F0D2A6;
     color:#7A5A20;font-size:13.5px;line-height:1.5;
   }
+
+  /* ---------- Cassette labels (ported from purlin-queue) ---------- */
+  /* Printer status pill in the top bar: green when the Zebra is connected. */
+  #printerPill{
+    display:inline-flex;align-items:center;gap:6px;flex-shrink:0;
+    min-height:40px;padding:0 12px;border-radius:20px;
+    border:2px solid rgba(255,255,255,.25);background:transparent;color:#fff;
+    font-size:13px;font-weight:800;
+  }
+  #printerPill .dot{width:10px;height:10px;border-radius:50%;background:#9A948E;}
+  #printerPill.on{border-color:var(--good);}
+  #printerPill.on .dot{background:#5FD07A;}
+  #printerPill.busy .dot{background:var(--orange);animation:pulse 1s ease-in-out infinite;}
+  @keyframes pulse{50%{opacity:.3;}}
+  #labelsBar{display:flex;gap:10px;align-items:center;padding:10px 16px;background:#fff;border-bottom:1px solid var(--line);}
+  #labelsBar .btn{flex:1;min-height:56px;font-size:16px;}
+  .label-summary{font-size:14px;line-height:1.5;margin-bottom:12px;}
+  .label-summary .marks{font-size:13px;color:var(--muted);margin-top:6px;word-break:break-word;}
+  .label-summary .warn{color:var(--bad);font-weight:700;margin-top:6px;}
+  .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;}
+  ol.steps{margin:0;padding-left:20px;font-size:14px;line-height:1.5;}
+  ol.steps li{margin-bottom:6px;}
+  /* Print-dialog fallback: labels laid out as HTML pages exactly the label's
+     size. @page size is written in by JS from the label size in Settings. */
+  #labelPrintArea{display:none;}
+  @media print{
+    body.printing-labels #app, body.printing-labels #toast, body.printing-labels #modalOverlay{display:none !important;}
+    body.printing-labels{overflow:visible;background:#fff;}
+    body.printing-labels #labelPrintArea{display:block;}
+  }
+  .hl-page{overflow:hidden;page-break-after:always;break-after:page;position:relative;font-family:Arial,Helvetica,sans-serif;color:#000;background:#fff;}
+  .hl-ink{-webkit-print-color-adjust:exact;print-color-adjust:exact;}
+  .hl-page:last-child{page-break-after:auto;break-after:auto;}
 </style>
 </head>
 <body>
@@ -652,6 +2976,7 @@
       <div id="jobHeader"></div>
     </div>
     <button class="icon-btn" id="btnWorkRecord" style="display:none;" title="Open Work Record">&#128279;</button>
+    <button id="printerPill" title="Zebra label printer"><span class="dot"></span><span id="printerPillText">Printer</span></button>
     <button class="icon-btn" id="btnSettings">&#9881;</button>
   </div>
 
@@ -704,6 +3029,9 @@
           <div class="count"><span class="n" id="jobDoneCount">0</span> / <span id="jobTotalCount">0</span> items done across opened files</div>
           <button class="btn" style="width:auto;min-height:40px;padding:0 16px;font-size:13px;" id="btnSaveProgressFiles">Save Progress</button>
         </div>
+      </div>
+      <div id="labelsBar">
+        <button class="btn" id="btnPrintLabels">&#127991; Print cassette labels for this zone</button>
       </div>
       <div id="fileList"></div>
     </div>
@@ -772,6 +3100,52 @@
           <button class="btn outline row-gap" style="margin-top:12px;" id="btnChangeToken">Change connection</button>
         </div>
         <div class="card">
+          <h2>Zebra label printer</h2>
+          <div class="kv"><div class="k">Status</div><div id="printerStatus">Not connected</div></div>
+          <div class="kv"><div class="k">Print method</div>
+            <div style="min-width:220px;">
+              <select id="printMethod">
+                <option value="bluetooth">Bluetooth (one tap)</option>
+                <option value="dialog">Android print dialog</option>
+              </select>
+            </div>
+          </div>
+          <div class="btn-row" style="margin-top:12px;display:flex;gap:10px;">
+            <button class="btn" id="btnConnectPrinter">Connect printer</button>
+            <button class="btn secondary" id="btnTestPrint">Test print</button>
+          </div>
+          <button class="btn outline" style="margin-top:10px;" id="btnForgetPrinter">Disconnect</button>
+        </div>
+        <div class="card">
+          <h2>Label size</h2>
+          <p class="sub">Match the labels loaded in the printer. Cassette labels are 100 x 150 mm. 203 dpi for a ZT411 203 dpi head.</p>
+          <div class="grid3">
+            <div><label class="field-label">Width mm</label><input type="number" id="labelW" min="50" max="110"></div>
+            <div><label class="field-label">Height mm</label><input type="number" id="labelH" min="50" max="200"></div>
+            <div><label class="field-label">DPI</label>
+              <select id="labelDpi"><option value="203">203</option><option value="300">300</option><option value="600">600</option></select>
+            </div>
+          </div>
+        </div>
+        <div class="card">
+          <h2>First-time Bluetooth setup</h2>
+          <ol class="steps">
+            <li>On the printer, make sure Bluetooth is on and Low Energy is allowed
+              (in Zebra Setup Utilities or the printer's web page set
+              <code>bluetooth.le.controller_mode</code> to <code>both</code>).</li>
+            <li>Open this app in Chrome on the tablet (installed to the home screen is fine).
+              Bluetooth and Location must be on in Android.</li>
+            <li>Tap <b>Connect printer</b> above and pick the printer loaded with the
+              100 x 150 mm labels. You do not need to pair it in Android settings first.</li>
+            <li>Tap <b>Test print</b>. You should get a box around the edge of the label.
+              If a side is missing, check the label size above.</li>
+          </ol>
+          <p class="sub" style="margin:10px 0 0;">This app remembers its own printer, separate from
+            the Purlin Queue's, so it won't print big labels on the purlin printer. If
+            Bluetooth won't work, switch Print method to <b>Android print dialog</b> and install
+            the Zebra Print Service app from the Play Store.</p>
+        </div>
+        <div class="card">
           <h2>About this app</h2>
           <p class="sub" style="margin-bottom:0;">
             Cassette Checklist reads the Cassette work orders report from
@@ -807,6 +3181,7 @@
 </div>
 
 <div id="toast"></div>
+<div id="labelPrintArea"></div>
 
 <div id="modalOverlay">
   <div id="modalSheet">
@@ -886,7 +3261,24 @@ const Store = {
     catch(e){ return null; }
   },
   setSessionStart(rowId, data){ localStorage.setItem('csc_session_'+rowId, JSON.stringify(data)); },
-  clearSessionStart(rowId){ localStorage.removeItem('csc_session_'+rowId); }
+  clearSessionStart(rowId){ localStorage.removeItem('csc_session_'+rowId); },
+  // Label printing. Cassette labels are 100 x 150 mm (the bay's spec, Dec 2026).
+  getLabelCfg(){
+    try{
+      const c = JSON.parse(localStorage.getItem('csc_label_cfg') || 'null');
+      if(c && c.widthMm && c.heightMm) return c;
+    }catch(e){}
+    return { widthMm: 100, heightMm: 150, dpi: 203 };
+  },
+  setLabelCfg(c){ localStorage.setItem('csc_label_cfg', JSON.stringify(c)); },
+  getPrintMethod(){ return localStorage.getItem('csc_print_method') === 'dialog' ? 'dialog' : 'bluetooth'; },
+  setPrintMethod(m){ localStorage.setItem('csc_print_method', m); },
+  // The Bluetooth printer this app picked. Purlin Queue is served from the
+  // same origin (austrussappsorg.github.io), so Chrome's remembered-devices
+  // list holds its printer too; without this the cassette labels could go to
+  // the purlin printer, which is loaded with 102 x 48 mm labels.
+  getPrinterId(){ return localStorage.getItem('csc_printer_id') || ''; },
+  setPrinterId(id){ if(id) localStorage.setItem('csc_printer_id', id); else localStorage.removeItem('csc_printer_id'); }
 };
 
 /* =========================================================================
@@ -1576,6 +3968,366 @@ async function annotateDrawingsPdf(originalBytes, pageEntries, counts){
     page.drawText(text, { x: x + 14, y: y + 9, size, font, color: rgb(1,1,1) });
   });
   return await pdfDoc.save();
+}
+
+/* =========================================================================
+   CASSETTE LABELS: ZPL for the Zebra (DOM-free)
+   =========================================================================
+   Coordinates are worked out at 203 dpi (8 dots/mm) and scaled for 300/600.
+   ^CI28 = UTF-8. ^ and ~ are ZPL control characters, so they're stripped
+   from any text going onto a label. */
+function zplText(s){ return String(s == null ? '' : s).replace(/[\^~\\]/g, ' ').replace(/[–—]/g, '-').trim(); }
+function labelDots(cfg){
+  const dpmm = (cfg.dpi || 203) / 25.4;
+  return { w: Math.round(cfg.widthMm * dpmm), h: Math.round(cfg.heightMm * dpmm), s: dpmm / 8 };
+}
+
+// Font 0 (bold condensed) is about 0.55 x its height per character for marks
+// like R1005. Bigger is better (read from across the bay).
+function fitFont(text, maxW, maxH){
+  const n = Math.max(1, String(text).length);
+  return Math.max(20, Math.floor(Math.min(maxH, maxW / (n * 0.56))));
+}
+// Rough printed width of a line of font 0 text, to lay lines side by side.
+function textWidth(text, size){ return Math.ceil(String(text).length * size * 0.56); }
+/* Ported verbatim from AustrussAppsORG/purlin-queue (index.html, Dec 2026)
+   so both bays' labels look the same: same bar, logo, fonts and rules. Only
+   the sizes above changed, for the 100 x 150 mm cassette labels. A fix to
+   this engine in one app is usually worth porting to the other. */
+
+/* Labels are laid out once, as a list of boxes in printer dots, then drawn
+   twice from the same list: as ZPL for the Zebra (layoutZpl) and as HTML for
+   the print dialog (layoutHtml), so the two always match.
+     { t: 'text', x, y, w, size, align: 'L'|'C'|'R', text, big?, inv? }
+     { t: 'qr', x, y, mag, modules, data }
+     { t: 'rect', x, y, w, h }                 filled black
+     { t: 'bits', x, y, w, h, rows }           a bitmap (the logo)
+   Text marked inv is white, on the black top bar. The small text is one size
+   (LABEL_TEXT) and printed twice, a hair apart, to make it bolder. A 3 mm
+   margin all round (LABEL_MARGIN) keeps text clear of the edge, which the
+   printer can clip; only the black top bar runs to the edge. */
+const LABEL_TEXT = 56;    // dots at 203 dpi: 7 mm tall (purlin labels: 5 mm)
+const LABEL_MARGIN = 24;  // dots at 203 dpi: 3 mm
+const LABEL_HEAD = 72;    // the top bar's job line: 9 mm (purlin labels: 6 mm)
+function labelGeom(cfg){
+  const { w, h, s } = labelDots(cfg);
+  return { w, h, s, m: Math.round(LABEL_MARGIN * s), t: Math.round(LABEL_TEXT * s), gap: Math.round(8 * s) };
+}
+// The line across the top of every label: "25411 - CALDERWOOD - D1" (job
+// number, job name, zone), straight from the report's Project & Zone Number.
+// Too long for the space: the text steps down in size, then the job name is
+// cut short, whole words first. Job number and zone are never cut.
+function labelHeadParts(p){
+  return [p.jobNo, p.jobName, p.zone].map(s => String(s || '').trim().toUpperCase());
+}
+function fitHeadLine(p, maxW, size, minSize){
+  const [no, name, zone] = labelHeadParts(p);
+  const join = n => [no, n, zone].filter(Boolean).join(' - ');
+  for(let s = size; s >= minSize; s -= 4){
+    if(textWidth(join(name), s) <= maxW) return { text: join(name), size: s };
+  }
+  // Drop whole words from the end of the name; a single word too long is cut.
+  let words = name.split(/\s+/).filter(Boolean);
+  while(words.length > 1 && textWidth(join(words.join(' ')), minSize) > maxW) words.pop();
+  let n = words.join(' ');
+  while(n && textWidth(join(n), minSize) > maxW) n = n.slice(0, -1).trimEnd();
+  return { text: join(n), size: minSize };
+}
+// Room to leave for a right-aligned word next to other text. Generous on
+// purpose: the printer squashes text that is wider than its box (Dec 2026,
+// the work order printed on top of itself).
+function roomFor(text, size){ return Math.ceil(String(text).length * size * 0.66); }
+
+/* The Austruss mark (from the old operator page), drawn from its shapes in a
+   unit square, y down: an orange block with a white triangle cut out, and a
+   grey bar along the bottom whose left end follows the triangle's slope. The
+   printer only does black, so both colours print black with a thin white gap
+   above the bar. On a label it sits white on the black top bar. */
+const LOGO_ASPECT = 200 / 240;   // width / height, from the official logo PNG
+function inPolygon(px, py, poly){
+  let c = false;
+  for(let i = 0, j = poly.length - 1; i < poly.length; j = i++){
+    const [xi, yi] = poly[i], [xj, yj] = poly[j];
+    if(((yi > py) !== (yj > py)) && (px < (xj - xi) * (py - yi) / (yj - yi) + xi)) c = !c;
+  }
+  return c;
+}
+// A { t: 'bits' } box: the logo h dots tall, white on black, with pad dots of
+// black round it.
+function logoBox(x, y, h, pad){
+  const w = Math.round(h * LOGO_ASPECT);
+  // Measured from the official logo PNG (Dec 2026): the white triangle's top,
+  // its upright edge and the grey band, as fractions of the square.
+  const top = 0.178, tx = 0.808, bar = 0.847, slope = tx / (1 - top);
+  const gy = Math.max(2, Math.round(h * 0.035)) / h;
+  const by = bar + gy, bx = (1 - by) * slope, gx = gy * 1.6;
+  const orange = [[0, 0], [1, 0], [1, bar], [tx, bar], [tx, top], [0, 1]];
+  const grey = [[bx + gx, by], [1, by], [1, 1], [gx, 1]];
+  const rows = [];
+  for(let r = 0; r < h + 2 * pad; r++){
+    const row = [];
+    for(let c = 0; c < w + 2 * pad; c++){
+      const u = (c - pad + 0.5) / w, v = (r - pad + 0.5) / h;
+      const inLogo = u > 0 && u < 1 && v > 0 && v < 1 && (inPolygon(u, v, orange) || inPolygon(u, v, grey));
+      row.push(!inLogo);   // true = black dot
+    }
+    rows.push(row);
+  }
+  return { t: 'bits', x, y, w: w + 2 * pad, h: h + 2 * pad, rows };
+}
+// The black bar across the top with the logo at its left. Returns the boxes
+// and where the text can start.
+function labelTopBar(g, barH){
+  const pad = Math.round(8 * g.s);
+  const logo = logoBox(g.m - pad, 0, barH - 2 * pad, pad);
+  // The two bars overlap the logo's own black edge a little, so the print
+  // dialog shows no hairline seam either side of it.
+  const ov = Math.round(2 * g.s);
+  return {
+    items: [
+      { t: 'rect', x: 0, y: 0, w: logo.x + ov, h: barH },
+      { t: 'rect', x: logo.x + logo.w - ov, y: 0, w: g.w - logo.x - logo.w + ov, h: barH },
+      logo
+    ],
+    textX: logo.x + logo.w + g.gap
+  };
+}
+
+// QR size: modules per side for byte-mode data at error correction M
+// (versions 1-15).
+const QR_M_BYTES = [14, 26, 42, 62, 84, 106, 122, 152, 180, 213, 251, 287, 331, 362, 412];
+function qrModules(len){
+  const v = QR_M_BYTES.findIndex(c => c >= len) + 1 || QR_M_BYTES.length;
+  return 17 + 4 * v;
+}
+
+function bitsHex(b){
+  const bpr = Math.ceil(b.w / 8);
+  let hex = '';
+  b.rows.forEach(row => {
+    for(let k = 0; k < bpr; k++){
+      let v = 0;
+      for(let i = 0; i < 8; i++) if(row[k * 8 + i]) v |= 128 >> i;
+      hex += (v < 16 ? '0' : '') + v.toString(16).toUpperCase();
+    }
+  });
+  return { bpr, hex };
+}
+function layoutZpl(L){
+  let z = '^XA^CI28^PW' + L.w + '^LL' + L.h + '^LH0,0';
+  const bold = Math.max(1, Math.round(2 * L.s));
+  L.items.forEach(it => {
+    if(it.t === 'rect'){
+      z += '^FO' + it.x + ',' + it.y + '^GB' + it.w + ',' + it.h + ',' + Math.min(it.w, it.h) + '^FS';
+    } else if(it.t === 'bits'){
+      const { bpr, hex } = bitsHex(it);
+      z += '^FO' + it.x + ',' + it.y + '^GFA,' + bpr * it.h + ',' + bpr * it.h + ',' + bpr + ',' + hex + '^FS';
+    } else if(it.t === 'text'){
+      // White on the black bar: ^FR prints the text in reverse. Only once,
+      // a second reversed pass would cancel the first where they overlap.
+      const fd = '^A0N,' + it.size + ',' + it.size + '^FB' + it.w + ',1,0,' + it.align + (it.inv ? '^FR' : '') + '^FD' + zplText(it.text) + '^FS';
+      // Twice, a couple of dots apart: font 0 is bold, this makes it bolder.
+      (it.big || it.inv ? [0] : [0, bold]).forEach(o => { z += '^FO' + (it.x + o) + ',' + it.y + fd; });
+    } else if(it.t === 'qr'){
+      // Model 2, error correction M: fewer, bigger squares than H or Q.
+      z += '^FO' + it.x + ',' + it.y + '^BQN,2,' + it.mag + '^FDMA,' + zplText(it.data) + '^FS';
+    }
+  });
+  return z + '^XZ';
+}
+
+// The same layout as HTML for the print dialog. qrFactory is the bundled
+// qrcode-generator; without it the QR box says so instead.
+function layoutHtml(L, cfg, qrFactory){
+  const dpmm = L.w / cfg.widthMm;
+  const mm = d => (d / dpmm).toFixed(2) + 'mm';
+  const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const at = it => 'position:absolute;left:' + mm(it.x) + ';top:' + mm(it.y) + ';';
+  return '<div class="hl-page">' + L.items.map(it => {
+    if(it.t === 'rect'){
+      return '<div class="hl-ink" style="' + at(it) + 'width:' + mm(it.w) + ';height:' + mm(it.h) + ';background:#000;"></div>';
+    }
+    if(it.t === 'bits'){
+      let path = '';
+      it.rows.forEach((row, r) => {
+        for(let c = 0; c < it.w; c++){
+          if(!row[c]) continue;
+          let e = c;
+          while(e < it.w && row[e]) e++;
+          path += 'M' + c + ' ' + r + 'h' + (e - c) + 'v1h-' + (e - c) + 'z';
+          c = e;
+        }
+      });
+      return '<svg class="hl-logo" style="' + at(it) + 'width:' + mm(it.w) + ';height:' + mm(it.h) + '" viewBox="0 0 ' + it.w + ' ' + it.h + '" shape-rendering="crispEdges"><path d="' + path + '" fill="#000"/></svg>';
+    }
+    if(it.t === 'text'){
+      return '<div style="' + at(it) + 'width:' + mm(it.w) + ';height:' + mm(it.size) +
+        ';font:900 ' + mm(it.size) + '/1 \'Arial Narrow\',Arial,Helvetica,sans-serif;text-align:' + ({ L: 'left', C: 'center', R: 'right' }[it.align]) +
+        ';white-space:pre;overflow:hidden;' + (it.inv ? 'color:#fff;' : '') + '">' + esc(it.text) + '</div>';
+    }
+    const size = it.mag * it.modules;
+    const box = at(it) + 'width:' + mm(size) + ';height:' + mm(size) + ';';
+    if(!qrFactory) return '<div style="' + box + 'border:1px solid #000;font:8pt Arial;display:flex;align-items:center;justify-content:center;text-align:center;">QR not available</div>';
+    const q = qrFactory(0, 'M');
+    q.addData(it.data);
+    q.make();
+    const n = q.getModuleCount();
+    let path = '';
+    for(let r = 0; r < n; r++) for(let c = 0; c < n; c++) if(q.isDark(r, c)) path += 'M' + c + ' ' + r + 'h1v1h-1z';
+    return '<svg class="hl-qr" style="' + box + '" viewBox="0 0 ' + n + ' ' + n + '" shape-rendering="crispEdges"><path d="' + path + '" fill="#000"/></svg>';
+  }).join('') + '</div>';
+}
+
+// A box at the label margin: if any side of it is missing, the printer is
+// clipping that edge (check Label size, or the printer's label position).
+function testLabelZpl(cfg){
+  const { w, h, s } = labelDots(cfg);
+  const m = Math.round(LABEL_MARGIN * s);
+  return '^XA^CI28^PW' + w + '^LL' + h + '^LH0,0' +
+    '^FO' + m + ',' + m + '^GB' + (w - 2 * m) + ',' + (h - 2 * m) + ',' + Math.round(4 * s) + '^FS' +
+    '^FO' + m + ',' + Math.round(h / 2 - 40 * s) + '^A0N,' + Math.round(60 * s) + ',' + Math.round(60 * s) + '^FB' + (w - 2 * m) + ',1,0,C^FDCASSETTE CHECKLIST^FS' +
+    '^FO' + m + ',' + Math.round(h / 2 + 30 * s) + '^A0N,' + Math.round(28 * s) + ',' + Math.round(28 * s) + '^FB' + (w - 2 * m) + ',1,0,C^FDTest label ' +
+    cfg.widthMm + ' x ' + cfg.heightMm + ' mm, ' + cfg.dpi + ' dpi^FS^XZ';
+}
+
+// "25411 - The Ponds - E1" -> job number, job name, zone (as purlin-queue).
+function projectParts(j){ return String(j.zone || '').split(/\s+-\s+/).map(s => s.trim()).filter(Boolean); }
+function labelJobNo(j){
+  const m = String(j.zone || '').match(/^\s*(\d{4,6})\b/);
+  return m ? m[1] : '';
+}
+function labelJobName(j){
+  const parts = projectParts(j);
+  if(/^\d{4,6}$/.test(parts[0] || '')) parts.shift();
+  return parts.length > 1 ? parts.slice(0, -1).join(' - ') : '';
+}
+function labelZone(j){
+  const parts = projectParts(j);
+  return parts.length > 1 ? parts[parts.length - 1] : '';
+}
+function labelJob(j){
+  return { jobNo: labelJobNo(j), jobName: labelJobName(j), zone: labelZone(j), workOrderId: j.workOrderId || '', permalink: j.permalink || null };
+}
+
+// "25411-LGS-E1-270 [C] BUILDING E - PRODUCTION - CASSETTES.pdf" -> "LGS-E1-270 [C]".
+// The drawing set's number and revision, so a cassette can be traced back
+// to the sheet it was built from.
+function drawingRef(fileName){
+  const n = String(fileName || '').replace(/\.pdf$/i, '');
+  const num = n.match(/\bLGS(?:-[A-Z0-9]+)+?-\d{3}\b/i);
+  const rev = n.match(/[\[(]([A-Z0-9]{1,2})[\])]/i);
+  if(!num) return n.slice(0, 24);
+  return num[0].toUpperCase() + (rev ? ' [' + rev[1].toUpperCase() + ']' : '');
+}
+
+/* One entry per cassette mark across every drawing set on the job, in file
+   then page order. qty is how many labels: one per physical cassette (C113
+   is 11 off one drawing on 25363 D1, so it gets 11 labels). Pages no
+   strategy could identify get no label; they're counted so the operator is
+   told. */
+function cassetteLabelList(files, parsedByName){
+  const list = [], unread = [];
+  files.filter(f => f.kind === 'drawings').forEach(f => {
+    const parsed = parsedByName[f.name];
+    if(!parsed || !parsed.pages) return;
+    parsed.pages.forEach(p => {
+      if(!p.mark){ unread.push({ file: f.name, page: p.page }); return; }
+      const qty = Math.max(1, p.qty || 1);
+      const unit = p.unitWeightKg || (p.weightKg && qty ? p.weightKg / qty : null);
+      list.push({ mark: p.mark, qty, weightKg: unit || null, lengthMm: p.lengthMm || null,
+                  drawing: drawingRef(f.name), page: p.page, pages: parsed.pages.length });
+    });
+  });
+  return { list, unread, labels: list.reduce((a, c) => a + c.qty, 0) };
+}
+
+/* Cassette label, 100 x 150 mm portrait: the purlin labels' black bar with
+   the logo and "25411 - THE PONDS - E1" in white, then the mark as big as
+   fits (read from across the bay and from a crane), a rule, the details in
+   two columns (weight, length, how many off, drawing, page), and along the
+   bottom the work order with the QR (the job's Smartsheet row) on its right. */
+const CASSETTE_MARK_MAX = 320;   // dots at 203 dpi: 40 mm
+const CASSETTE_WO = 96;          // the work order along the bottom: 12 mm
+const CASSETTE_QR_MAX = 360;     // 45 mm
+function cassetteLabelLayout(c, job, cfg){
+  const g = labelGeom(cfg);
+  const inner = g.w - 2 * g.m, right = g.w - g.m;
+  const head = Math.round(LABEL_HEAD * g.s);
+  const barH = g.m + head + g.gap;
+  const bar = labelTopBar(g, barH);
+  const items = bar.items.slice();
+  const line = fitHeadLine(job, right - bar.textX, head, g.t - Math.round(8 * g.s));
+  items.push({ t: 'text', x: bar.textX, y: Math.round((barH - line.size) / 2), w: right - bar.textX, size: line.size, align: 'L', text: line.text, inv: true });
+
+  // Mark band.
+  const bandTop = barH + 2 * g.gap;
+  const bandH = Math.round(CASSETTE_MARK_MAX * g.s);
+  // fitFont is tuned to the Zebra's condensed font 0; the print dialog's
+  // Arial runs about a fifth wider, so leave that much slack or a 6-character
+  // mark (CA1014) runs off the edge there.
+  const markH = fitFont(c.mark, Math.round(inner * 0.8), bandH);
+  items.push({ t: 'text', x: g.m, y: bandTop + Math.round((bandH - markH) / 2), w: inner, size: markH, align: 'C', text: c.mark, big: true });
+  const ruleY = bandTop + bandH + 2 * g.gap;
+  items.push({ t: 'rect', x: g.m, y: ruleY, w: inner, h: Math.max(2, Math.round(4 * g.s)) });
+
+  // Details: key on the left, value beside it. Values get the rest of the
+  // width; the printer squashes text wider than its box, so long values
+  // step down a size rather than overrun.
+  const rows = [];
+  if(c.weightKg) rows.push(['WEIGHT', (Math.round(c.weightKg * 10) / 10) + ' KG']);
+  if(c.lengthMm) rows.push(['LENGTH', Math.round(c.lengthMm) + ' MM']);
+  if(c.qty > 1) rows.push(['QTY', c.qty + ' OFF THIS MARK']);
+  if(c.drawing) rows.push(['DWG', c.drawing]);
+  if(c.page) rows.push(['PAGE', c.page + (c.pages ? ' OF ' + c.pages : '')]);
+  // Key column sized to its widest word, generously: the print dialog's
+  // Arial is wider than the Zebra's condensed font 0.
+  const keyW = Math.max(0, ...rows.map(([k]) => Math.ceil(k.length * g.t * 0.8))) + 2 * g.gap;
+  const valW = inner - keyW;
+  const lineH = g.t + Math.round(16 * g.s);
+  let y = ruleY + 3 * g.gap;
+  rows.forEach(([k, v]) => {
+    const vs = Math.min(g.t, Math.max(Math.round(32 * g.s), Math.floor(valW / (Math.max(1, String(v).length) * 0.62))));
+    items.push({ t: 'text', x: g.m, y, w: keyW - g.gap, size: g.t, align: 'L', text: k });
+    items.push({ t: 'text', x: g.m + keyW, y: y + (g.t - vs), w: valW, size: vs, align: 'L', text: v });
+    y += lineH;
+  });
+
+  // Bottom: QR on the right, as big as the space allows; work order to its left.
+  const data = job.permalink || ((job.workOrderId || '') + ' ' + c.mark);
+  const modules = qrModules(data.length);
+  const room = g.h - g.m - (y + g.gap);
+  const mag = Math.max(1, Math.min(12, Math.floor(Math.min(Math.round(CASSETTE_QR_MAX * g.s), room) / modules)));
+  const qrSize = mag * modules;
+  const qrX = right - qrSize, qrY = g.h - g.m - qrSize;
+  items.push({ t: 'qr', x: qrX, y: qrY, mag, modules, data });
+  const wo = job.workOrderId || '';
+  if(wo){
+    const woW = qrX - g.m - 2 * g.gap;
+    const woH = Math.min(Math.round(CASSETTE_WO * g.s), fitFont(wo, woW, Math.round(CASSETTE_WO * g.s)));
+    items.push({ t: 'text', x: g.m, y: g.h - g.m - woH, w: woW, size: woH, align: 'L', text: wo, big: true });
+    items.push({ t: 'text', x: g.m, y: g.h - g.m - woH - g.gap - g.t, w: woW, size: g.t, align: 'L', text: 'WORK ORDER' });
+  }
+  return { w: g.w, h: g.h, s: g.s, items };
+}
+// ZPL for one mark: the label once, printed qty times (^PQ), so a mark that's
+// 11 off is one short send, not eleven.
+function cassetteLabelZpl(c, job, cfg){
+  return layoutZpl(cassetteLabelLayout(c, job, cfg)).replace(/\^XZ$/, '^PQ' + c.qty + '^XZ');
+}
+/* A whole zone in one go. The logo bitmap is the same on every label, so it's
+   stored on the printer once (~DG) and recalled (^XG) instead of being sent
+   with every label: over Bluetooth that's most of each label's size. Returns
+   the parts to send in order: the logo, then one per mark. */
+const LABEL_LOGO_NAME = 'R:CSCLOGO.GRF';
+function cassetteBatchZpl(list, job, cfg){
+  const parts = list.map(c => cassetteLabelZpl(c, job, cfg));
+  const gfa = /\^GFA,(\d+),\d+,(\d+),([0-9A-F]+)\^FS/;
+  const m = parts.length && parts[0].match(gfa);
+  if(!m) return parts;
+  const same = parts.every(p => { const x = p.match(gfa); return x && x[0] === m[0]; });
+  if(!same) return parts;
+  return ['~DG' + LABEL_LOGO_NAME + ',' + m[1] + ',' + m[2] + ',' + m[3]]
+    .concat(parts.map(p => p.replace(gfa, '^XG' + LABEL_LOGO_NAME + ',1,1^FS')));
 }
 
 /* =========================================================================
@@ -2871,7 +5623,283 @@ function escapeHtml(s){
 /* =========================================================================
    BOOT
    ========================================================================= */
+/* =========================================================================
+   LABEL PRINTER — Zebra over Bluetooth LE (ported from purlin-queue)
+   =========================================================================
+   Chrome on Android can't open a raw socket to a network printer from a web
+   page, but it can talk Bluetooth LE. Link-OS printers (the ZT411 included)
+   expose Zebra's "parser" GATT service: whatever is written to its write
+   characteristic is printed as if sent over USB. Chrome needs a tap to pick
+   the printer the first time (requestDevice must run from a button press),
+   so every print starts from a button press. */
+const ZEBRA_PARSER_SERVICE = '38eb4a80-c570-11e3-9507-0002a5d5c51b';
+const ZEBRA_WRITE_CHAR = '38eb4a82-c570-11e3-9507-0002a5d5c51b';
+
+const Printer = {
+  device: null,
+  char: null,
+  busy: false,
+  supported(){ return !!(navigator.bluetooth && navigator.bluetooth.requestDevice); },
+  connected(){ return !!(this.device && this.device.gatt && this.device.gatt.connected && this.char); },
+  name(){ return this.device ? (this.device.name || 'Zebra printer') : ''; },
+
+  // Must be called from a tap (Chrome's rule for the device picker).
+  async pick(){
+    if(!this.supported()) throw new Error('This browser can\'t use Bluetooth. Use Chrome on the tablet, or switch to the print dialog in Settings.');
+    // acceptAllDevices: Zebras advertise under their own friendly name (often
+    // the serial number), so a name filter would hide them.
+    this.device = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: [ZEBRA_PARSER_SERVICE] });
+    this.device.addEventListener('gattserverdisconnected', () => { this.char = null; updatePrinterUi(); });
+    Store.setPrinterId(this.device.id);
+    await this.connect();
+  },
+
+  // Chrome remembers picked printers (getDevices) where the browser allows
+  // it, so a reload doesn't always need the picker again. Only ever the one
+  // this app picked: see Store.getPrinterId.
+  async reconnectRemembered(){
+    if(this.connected()) return true;
+    const want = Store.getPrinterId();
+    if(!this.device && want && navigator.bluetooth && navigator.bluetooth.getDevices){
+      try{
+        const d = (await navigator.bluetooth.getDevices()).find(x => x.id === want);
+        if(d){
+          this.device = d;
+          this.device.addEventListener('gattserverdisconnected', () => { this.char = null; updatePrinterUi(); });
+        }
+      }catch(e){}
+    }
+    if(!this.device) return false;
+    try{ await this.connect(); return true; }catch(e){ return false; }
+  },
+
+  async connect(){
+    const server = await this.device.gatt.connect();
+    const service = await server.getPrimaryService(ZEBRA_PARSER_SERVICE);
+    this.char = await service.getCharacteristic(ZEBRA_WRITE_CHAR);
+    updatePrinterUi();
+  },
+
+  disconnect(){
+    try{ if(this.device && this.device.gatt.connected) this.device.gatt.disconnect(); }catch(e){}
+    this.device = null; this.char = null;
+    Store.setPrinterId('');
+    updatePrinterUi();
+  },
+
+  // BLE writes are small. 180 bytes fits the MTU Chrome negotiates with
+  // Zebras; if the printer refuses, drop to the 20 bytes every BLE link takes.
+  async send(zpl){
+    const bytes = new TextEncoder().encode(zpl);
+    let chunk = 180;
+    for(let i = 0; i < bytes.length; ){
+      const part = bytes.slice(i, i + chunk);
+      try{
+        await (this.char.writeValueWithResponse ? this.char.writeValueWithResponse(part) : this.char.writeValue(part));
+        i += part.length;
+      }catch(e){
+        if(chunk > 20){ chunk = 20; continue; }
+        throw e;
+      }
+    }
+  }
+};
+
+function updatePrinterUi(){
+  const pill = document.getElementById('printerPill');
+  const txt = document.getElementById('printerPillText');
+  const status = document.getElementById('printerStatus');
+  const dialog = Store.getPrintMethod() === 'dialog';
+  pill.classList.toggle('on', dialog || Printer.connected());
+  pill.classList.toggle('busy', Printer.busy);
+  txt.textContent = dialog ? 'Print dialog' : (Printer.connected() ? Printer.name() : 'Printer off');
+  if(status) status.textContent = dialog ? 'Using the Android print dialog'
+    : Printer.connected() ? 'Connected: ' + Printer.name()
+    : (Printer.supported() ? 'Not connected' : 'Bluetooth not available in this browser');
+}
+
+// Sends ZPL parts in order (Bluetooth) or prints the HTML version (print
+// dialog). htmlPages is only built when needed. onPart(i, n) reports
+// progress, since a whole zone over Bluetooth takes a while. Resolves true
+// when everything was sent.
+async function printLabels(parts, htmlPages, onPart){
+  if(Store.getPrintMethod() === 'dialog'){
+    printHtmlLabels(htmlPages());
+    return true;
+  }
+  if(Printer.busy){ toast('Still printing the last labels...'); return false; }
+  Printer.busy = true; updatePrinterUi();
+  try{
+    if(!Printer.connected() && !(await Printer.reconnectRemembered())) await Printer.pick();
+    for(let i = 0; i < parts.length; i++){
+      if(onPart) onPart(i, parts.length);
+      await Printer.send(parts[i]);
+    }
+    return true;
+  }catch(e){
+    if(e && e.name === 'NotFoundError'){ toast('No printer picked', 'err'); return false; }
+    toast('Print failed: ' + String(e.message || e).replace(/\.+$/, '') + '. Check the printer is on and close by.', 'err');
+    return false;
+  }finally{
+    Printer.busy = false; updatePrinterUi();
+  }
+}
+
+/* ---------- Print-dialog fallback: the same labels as HTML pages ---------- */
+function printHtmlLabels(pagesHtml){
+  const cfg = Store.getLabelCfg();
+  const area = document.getElementById('labelPrintArea');
+  let style = document.getElementById('labelPageStyle');
+  if(!style){ style = document.createElement('style'); style.id = 'labelPageStyle'; document.head.appendChild(style); }
+  style.textContent = '@page{size:' + cfg.widthMm + 'mm ' + cfg.heightMm + 'mm;margin:0;}' +
+    '.hl-page{width:' + cfg.widthMm + 'mm;height:' + cfg.heightMm + 'mm;}';
+  area.innerHTML = pagesHtml;
+  document.body.classList.add('printing-labels');
+  window.print();
+}
+window.addEventListener('afterprint', () => {
+  document.body.classList.remove('printing-labels');
+  document.getElementById('labelPrintArea').innerHTML = '';
+});
+function qrLib(){ return typeof qrcode === 'function' ? qrcode : null; }
+
+// The job row's Smartsheet link, for the QR. Fetched once per job.
+async function getRowPermalink(sheetId, rowId){
+  try{
+    const row = await ssGet('/sheets/' + sheetId + '/rows/' + rowId + '?include=rowPermalink');
+    return row.permalink || null;
+  }catch(e){ return null; }
+}
+
+/* =========================================================================
+   PRINT EVERY CASSETTE LABEL FOR THE ZONE
+   =========================================================================
+   One button on the Files screen: reads every drawing set on the job (the
+   same clean version counting uses, cached the same way), lists what will
+   print, and on one more tap sends the lot. One label per physical
+   cassette: a mark that's 11 off prints 11. */
+async function readAllDrawings(onFile){
+  const files = AppState.files.filter(f => f.kind === 'drawings');
+  for(let i = 0; i < files.length; i++){
+    const f = files[i];
+    if(onFile) onFile(i, files.length);
+    if(AppState.fileParsed[f.name]) continue;
+    if(!AppState.fileBytes[f.name]) AppState.fileBytes[f.name] = await loadWorkingBytes(f);
+    const pages = await buildDrawingIndex(await loadPdf(AppState.fileBytes[f.name].slice(0)));
+    // A file opened meanwhile may have finished its own parse; keep that one.
+    if(!AppState.fileParsed[f.name]){
+      AppState.fileParsed[f.name] = { kind: 'drawings', pages };
+      persistFile(f.name);
+    }
+  }
+  return files;
+}
+
+async function startPrintAllLabels(){
+  const job = AppState.currentJob;
+  const btn = document.getElementById('btnPrintLabels');
+  if(!job || btn.disabled) return;
+  if(!AppState.files.some(f => f.kind === 'drawings')){ toast('No cassette drawings on this job', 'err'); return; }
+  const idle = btn.innerHTML;
+  btn.disabled = true;
+  try{
+    const permalink = job.permalink !== undefined ? Promise.resolve(job.permalink) : getRowPermalink(job.sheetId, job.rowId);
+    await readAllDrawings((i, n) => { btn.textContent = 'Reading drawings ' + (i + 1) + ' of ' + n + '…'; });
+    job.permalink = await permalink;
+    if(AppState.currentJob !== job) return;   // left the job meanwhile
+    const sum = cassetteLabelList(AppState.files, AppState.fileParsed);
+    if(!sum.list.length){ toast('Couldn’t find any cassette marks on the drawings', 'err'); return; }
+    confirmPrintAll(job, sum);
+  }catch(e){
+    toast('Couldn’t read the drawings: ' + e.message, 'err');
+  }finally{
+    btn.disabled = false;
+    btn.innerHTML = idle;
+  }
+}
+
+function confirmPrintAll(job, sum){
+  const cfg = Store.getLabelCfg();
+  document.getElementById('modalTitle').textContent = 'Print cassette labels';
+  document.getElementById('modalSearchInput').style.display = 'none';
+  const listEl = document.getElementById('modalList');
+  listEl.className = '';
+  const marks = sum.list.map(c => c.mark + (c.qty > 1 ? ' ×' + c.qty : '')).join(', ');
+  listEl.innerHTML =
+    '<div class="label-summary">' +
+      '<b>' + sum.labels + ' label' + (sum.labels === 1 ? '' : 's') + '</b> for <b>' + sum.list.length + ' mark' + (sum.list.length === 1 ? '' : 's') + '</b>, ' +
+      escapeHtml(job.zone || '') + ' (' + escapeHtml(job.workOrderId || '') + ').<br>' +
+      'Label size ' + cfg.widthMm + ' × ' + cfg.heightMm + ' mm, ' +
+      (Store.getPrintMethod() === 'dialog' ? 'Android print dialog.' : 'Bluetooth' + (Printer.connected() ? ' to ' + escapeHtml(Printer.name()) : '') + '.') +
+      '<div class="marks">' + escapeHtml(marks) + '</div>' +
+      (sum.unread.length ? '<div class="warn">' + sum.unread.length + ' page' + (sum.unread.length === 1 ? '' : 's') +
+        ' couldn’t be read and won’t get a label: ' +
+        escapeHtml(sum.unread.map(u => 'page ' + u.page).join(', ')) + '</div>' : '') +
+    '</div>';
+  const go = document.createElement('button');
+  go.className = 'btn';
+  go.id = 'btnConfirmPrintAll';
+  go.textContent = 'Print ' + sum.labels + ' label' + (sum.labels === 1 ? '' : 's');
+  // This tap is the user gesture Chrome needs if the printer picker has to open.
+  go.addEventListener('click', async () => {
+    closeModal();
+    const lj = labelJob(job);
+    const ok = await printLabels(
+      cassetteBatchZpl(sum.list, lj, cfg),
+      () => sum.list.map(c => {
+        const page = layoutHtml(cassetteLabelLayout(c, lj, cfg), cfg, qrLib());
+        return new Array(c.qty).fill(page).join('');
+      }).join(''),
+      (i, n) => toast('Sending labels to the printer: ' + Math.round(100 * i / n) + '%')
+    );
+    if(ok && Store.getPrintMethod() === 'bluetooth') toast(sum.labels + ' label' + (sum.labels === 1 ? '' : 's') + ' sent', 'ok');
+  });
+  listEl.appendChild(go);
+  document.getElementById('modalOverlay').classList.add('show');
+}
+
+document.getElementById('btnPrintLabels').addEventListener('click', startPrintAllLabels);
+
+async function connectPrinterFromTap(){
+  try{
+    await Printer.pick();
+    toast('Printer connected: ' + Printer.name(), 'ok');
+  }catch(e){
+    if(e && e.name === 'NotFoundError') return; // picker cancelled
+    toast('Couldn\'t connect: ' + (e.message || e), 'err');
+  }
+  updatePrinterUi();
+}
+function fillPrinterSettings(){
+  const cfg = Store.getLabelCfg();
+  document.getElementById('labelW').value = cfg.widthMm;
+  document.getElementById('labelH').value = cfg.heightMm;
+  document.getElementById('labelDpi').value = String(cfg.dpi);
+  document.getElementById('printMethod').value = Store.getPrintMethod();
+  updatePrinterUi();
+}
+document.getElementById('btnSettings').addEventListener('click', fillPrinterSettings);
+document.getElementById('printerPill').addEventListener('click', async () => {
+  if(Store.getPrintMethod() === 'dialog' || Printer.connected()){ document.getElementById('btnSettings').click(); return; }
+  await connectPrinterFromTap();
+});
+document.getElementById('btnConnectPrinter').addEventListener('click', connectPrinterFromTap);
+document.getElementById('btnForgetPrinter').addEventListener('click', () => { Printer.disconnect(); toast('Printer disconnected'); });
+document.getElementById('btnTestPrint').addEventListener('click', async () => {
+  const cfg = Store.getLabelCfg();
+  const ok = await printLabels([testLabelZpl(cfg)], () => '<div class="hl-page" style="display:flex;align-items:center;justify-content:center;font-size:20pt;font-weight:700;border:1mm solid #000;box-sizing:border-box;">CASSETTE CHECKLIST</div>');
+  if(ok && Store.getPrintMethod() === 'bluetooth') toast('Test label sent', 'ok');
+});
+document.getElementById('printMethod').addEventListener('change', e => { Store.setPrintMethod(e.target.value); updatePrinterUi(); });
+['labelW', 'labelH', 'labelDpi'].forEach(id => document.getElementById(id).addEventListener('change', () => {
+  const w = parseFloat(document.getElementById('labelW').value), h = parseFloat(document.getElementById('labelH').value);
+  const dpi = parseInt(document.getElementById('labelDpi').value, 10);
+  if(w >= 50 && h >= 50) Store.setLabelCfg({ widthMm: w, heightMm: h, dpi });
+}));
+
 function boot(){
+  updatePrinterUi();
+  if(Store.getPrintMethod() === 'bluetooth') Printer.reconnectRemembered().then(updatePrinterUi);
   if(!Store.isConfigured()){
     showScreen('screen-setup');
     setTabbarVisible(false);

@@ -49,6 +49,8 @@ function fakePdf(pages){
 w.pdfjsLib = { GlobalWorkerOptions: {}, getDocument: () => ({ promise: Promise.resolve(fakePdf(2)) }) };
 w.PDFLib = {};
 w.HTMLCanvasElement.prototype.getContext = () => ({});
+// Chrome has these; jsdom doesn't. The printer code encodes ZPL with them.
+w.TextEncoder = TextEncoder; w.TextDecoder = TextDecoder;
 w.fetch = async () => ({ ok: true, json: async () => ({ columns: [], rows: [] }), text: async () => '' });
 
 const runtimeErrors = [];
@@ -58,7 +60,8 @@ w.addEventListener('error', e => runtimeErrors.push(e.message));
 // list in step with the app: a name that disappears here is a rename to notice.
 const code = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(x => x[1]).join('\n');
 const expose = '\n;Object.assign(window,{Store,AppState,CV,DV,renderJobList,renderCutList,' +
-               'fileCounts,fileProgress,jobProgress,showScreen,setTabbarVisible,jobMatches,classifyAttachments,getWorkOrders});';
+               'fileCounts,fileProgress,jobProgress,showScreen,setTabbarVisible,jobMatches,classifyAttachments,getWorkOrders,' +
+               'Printer});';
 try{
   w.eval(code + expose);
 }catch(e){
@@ -71,6 +74,30 @@ const click = el => el.dispatchEvent(new w.MouseEvent('click', { bubbles: true }
 /* ------------------------------------------------------------------- boot */
 console.log('\nboot');
 check('setup screen shown when unconfigured', d.getElementById('screen-setup').classList.contains('active'), true);
+
+/* ------------------------------------------------------ label printer */
+console.log('\nlabel printer');
+check('print-all button wired on the Files screen', !!d.querySelector('#screen-files #btnPrintLabels'), true);
+check('labels default to 100 x 150 mm', w.eval('JSON.stringify(Store.getLabelCfg())'), '{"widthMm":100,"heightMm":150,"dpi":203}');
+{
+  // Purlin Queue is served from the same origin, so Chrome remembers its
+  // printer for this app too. Reconnecting must only ever take ours.
+  const sent = [];
+  const dev = (id, name) => ({ id, name, addEventListener(){}, gatt: { connected: false,
+    async connect(){ this.connected = true; return { getPrimaryService: async () => ({ getCharacteristic: async () => ({
+      writeValueWithResponse: async b => { sent.push(id + ':' + new w.TextDecoder().decode(b)); } }) }) }; },
+    disconnect(){ this.connected = false; } } });
+  Object.defineProperty(w.navigator, 'bluetooth', { configurable: true, value: {
+    requestDevice: async () => { throw Object.assign(new Error('picker'), { name: 'NotFoundError' }); },
+    getDevices: async () => [dev('purlin', 'ZT411 purlin'), dev('cassette', 'ZT411 cassette')] } });
+  check('no printer picked yet: does not grab the purlin printer', await w.Printer.reconnectRemembered(), false);
+  w.Store.setPrinterId('cassette');
+  check('reconnects to the printer this app picked', [await w.Printer.reconnectRemembered(), w.Printer.device.id], [true, 'cassette']);
+  await w.Printer.send('^XA^XZ');
+  check('ZPL goes to that printer', sent, ['cassette:^XA^XZ']);
+  w.Printer.disconnect();
+  check('disconnect forgets it', w.Store.getPrinterId(), '');
+}
 
 /* --------------------------------------------------------------- job list */
 console.log('\njob list + search');
