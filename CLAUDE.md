@@ -147,6 +147,15 @@ labels (`^PQ11`, sent once).
   include the purlin printer (loaded with 102 x 48 mm labels). The app stores
   the id of the printer it picked (`csc_printer_id`) and only ever reconnects
   to that one; with none stored it asks. Pinned in `test/ui.mjs`.
+- **Network printing (Wi-Fi or cable).** The bay's ZT411 is on the network,
+  so Settings has a third print method, Network, with the printer's IP
+  (`csc_printer_ip`, cleaned by `normalisePrinterHost`). `sendNetwork` POSTs
+  the whole zone batch in one request to `http://IP/pstprnt` (the Zebra's raw
+  ZPL endpoint) with `mode:'no-cors'` and `targetAddressSpace:'local'`
+  (Chrome's Local Network Access: the tablet asks once to allow it). The
+  response is opaque, so "sent" means the request left, not that it printed.
+  If Chrome blocks an https page calling an http printer, fall back to the
+  print dialog with the Zebra Print Service app. Pinned in `test/ui.mjs`.
 - `test/parsers.mjs` builds the real labels from every sample: the label
   count per zone, every box inside the label, `^PQ` per mark, and the logo
   sent once.

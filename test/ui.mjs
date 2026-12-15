@@ -99,6 +99,31 @@ check('labels default to 100 x 150 mm', w.eval('JSON.stringify(Store.getLabelCfg
   check('disconnect forgets it', w.Store.getPrinterId(), '');
 }
 
+{
+  console.log('\nnetwork printer');
+  const calls = [];
+  const prevFetch = w.fetch;
+  w.fetch = async (url, opts) => { calls.push({ url, opts }); return { ok: false, status: 0, type: 'opaque' }; };
+  w.Store.setPrintMethod('network');
+  d.getElementById('printerIpInput').value = ' http://192.168.1.50/ ';
+  d.getElementById('printerIpInput').dispatchEvent(new w.Event('change'));
+  check('address cleaned and saved', w.Store.getPrinterIp(), '192.168.1.50');
+  check('IP box shown, Bluetooth buttons hidden',
+    [d.getElementById('networkPrinterRow').style.display, d.getElementById('btnConnectPrinter').style.display], ['block', 'none']);
+  check('pill shows the network printer', d.getElementById('printerPillText').textContent, 'Network 192.168.1.50');
+  const ok = await w.eval(`printLabels(['~DGR:CSCLOGO.GRF,1,1,FF', '^XA^FDONE^FS^XZ', '^XA^FDTWO^FS^XZ'], () => '')`);
+  check('whole zone in one POST to /pstprnt, logo first',
+    [ok, calls.length, calls[0] && calls[0].url, calls[0] && calls[0].opts.method, calls[0] && calls[0].opts.mode,
+     calls[0] && calls[0].opts.targetAddressSpace, calls[0] && calls[0].opts.body],
+    [true, 1, 'http://192.168.1.50/pstprnt', 'POST', 'no-cors', 'local', '~DGR:CSCLOGO.GRF,1,1,FF\n^XA^FDONE^FS^XZ\n^XA^FDTWO^FS^XZ']);
+  w.fetch = async () => { throw new TypeError('Failed to fetch'); };
+  check('unreachable printer reports failure', await w.eval(`printLabels(['^XA^XZ'], () => '')`), false);
+  check('and says why', /Couldn.t reach the printer at 192.168.1.50/.test(d.getElementById('toast').textContent), true);
+  w.fetch = prevFetch;
+  w.Store.setPrintMethod('bluetooth');
+  w.eval('updatePrinterUi()');
+}
+
 /* --------------------------------------------------------------- job list */
 console.log('\njob list + search');
 w.eval(`

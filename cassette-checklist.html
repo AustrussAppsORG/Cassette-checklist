@@ -3106,9 +3106,17 @@ var qrcode = function() {
             <div style="min-width:220px;">
               <select id="printMethod">
                 <option value="bluetooth">Bluetooth (one tap)</option>
+                <option value="network">Network (Wi-Fi / cable)</option>
                 <option value="dialog">Android print dialog</option>
               </select>
             </div>
+          </div>
+          <div id="networkPrinterRow" style="display:none;margin-top:12px;">
+            <label class="field-label">Printer IP address</label>
+            <input type="text" id="printerIpInput" inputmode="decimal" placeholder="e.g. 192.168.1.50" autocomplete="off">
+            <p class="sub" style="margin:8px 0 0;">On the ZT411's screen: Menu, then Connection (or Network),
+              then the wired or wireless IP address. The tablet must be on the same network as the printer.
+              The first time, Chrome may ask to allow this app to find devices on your local network: tap Allow.</p>
           </div>
           <div class="btn-row" style="margin-top:12px;display:flex;gap:10px;">
             <button class="btn" id="btnConnectPrinter">Connect printer</button>
@@ -3271,7 +3279,13 @@ const Store = {
     return { widthMm: 100, heightMm: 150, dpi: 203 };
   },
   setLabelCfg(c){ localStorage.setItem('csc_label_cfg', JSON.stringify(c)); },
-  getPrintMethod(){ return localStorage.getItem('csc_print_method') === 'dialog' ? 'dialog' : 'bluetooth'; },
+  getPrintMethod(){
+    const m = localStorage.getItem('csc_print_method');
+    return m === 'dialog' || m === 'network' ? m : 'bluetooth';
+  },
+  // Network printing: the Zebra's IP (or host name) on the bay's network.
+  getPrinterIp(){ return localStorage.getItem('csc_printer_ip') || ''; },
+  setPrinterIp(ip){ localStorage.setItem('csc_printer_ip', normalisePrinterHost(ip)); },
   setPrintMethod(m){ localStorage.setItem('csc_print_method', m); },
   // The Bluetooth printer this app picked. Purlin Queue is served from the
   // same origin (austrussappsorg.github.io), so Chrome's remembered-devices
@@ -4328,6 +4342,19 @@ function cassetteBatchZpl(list, job, cfg){
   if(!same) return parts;
   return ['~DG' + LABEL_LOGO_NAME + ',' + m[1] + ',' + m[2] + ',' + m[3]]
     .concat(parts.map(p => p.replace(gfa, '^XG' + LABEL_LOGO_NAME + ',1,1^FS')));
+}
+
+/* Network printing. A web page can't open the raw port 9100 socket, but
+   Link-OS Zebras (the ZT411 included) run a small web server that prints
+   whatever ZPL is POSTed to /pstprnt, the same as port 9100 would. People
+   type the address every way ("192.168.1.50", "http://192.168.1.50/",
+   "192.168.1.50:80"), so it's cleaned to host[:port] here. */
+function normalisePrinterHost(s){
+  return String(s || '').trim().replace(/^[a-z]+:\/\//i, '').replace(/\/.*$/, '').replace(/\s+/g, '');
+}
+function printerPostUrl(host){
+  const h = normalisePrinterHost(host);
+  return h ? 'http://' + h + '/pstprnt' : '';
 }
 
 /* =========================================================================
@@ -5709,13 +5736,22 @@ function updatePrinterUi(){
   const pill = document.getElementById('printerPill');
   const txt = document.getElementById('printerPillText');
   const status = document.getElementById('printerStatus');
-  const dialog = Store.getPrintMethod() === 'dialog';
-  pill.classList.toggle('on', dialog || Printer.connected());
+  const method = Store.getPrintMethod();
+  const dialog = method === 'dialog', net = method === 'network', ip = Store.getPrinterIp();
+  pill.classList.toggle('on', dialog || (net && !!ip) || (!net && Printer.connected()));
   pill.classList.toggle('busy', Printer.busy);
-  txt.textContent = dialog ? 'Print dialog' : (Printer.connected() ? Printer.name() : 'Printer off');
+  txt.textContent = dialog ? 'Print dialog' : net ? (ip ? 'Network ' + ip : 'No printer IP')
+    : (Printer.connected() ? Printer.name() : 'Printer off');
   if(status) status.textContent = dialog ? 'Using the Android print dialog'
+    : net ? (ip ? 'Network printer at ' + ip : 'Network: no IP address set')
     : Printer.connected() ? 'Connected: ' + Printer.name()
     : (Printer.supported() ? 'Not connected' : 'Bluetooth not available in this browser');
+  const row = document.getElementById('networkPrinterRow');
+  if(row) row.style.display = net ? 'block' : 'none';
+  const bt = document.getElementById('btnConnectPrinter');
+  if(bt) bt.style.display = net || dialog ? 'none' : '';
+  const fg = document.getElementById('btnForgetPrinter');
+  if(fg) fg.style.display = net || dialog ? 'none' : '';
 }
 
 // Sends ZPL parts in order (Bluetooth) or prints the HTML version (print
@@ -5726,6 +5762,22 @@ async function printLabels(parts, htmlPages, onPart){
   if(Store.getPrintMethod() === 'dialog'){
     printHtmlLabels(htmlPages());
     return true;
+  }
+  if(Store.getPrintMethod() === 'network'){
+    if(Printer.busy){ toast('Still printing the last labels...'); return false; }
+    Printer.busy = true; updatePrinterUi();
+    try{
+      // One request for the whole zone: it's only tens of KB, and the
+      // logo (~DG) must reach the printer before the labels that recall it.
+      if(onPart) onPart(0, 1);
+      await sendNetwork(parts.join('\n'));
+      return true;
+    }catch(e){
+      toast('Print failed: ' + String(e.message || e).replace(/\.+$/, '') + '.', 'err');
+      return false;
+    }finally{
+      Printer.busy = false; updatePrinterUi();
+    }
   }
   if(Printer.busy){ toast('Still printing the last labels...'); return false; }
   Printer.busy = true; updatePrinterUi();
@@ -5742,6 +5794,31 @@ async function printLabels(parts, htmlPages, onPart){
     return false;
   }finally{
     Printer.busy = false; updatePrinterUi();
+  }
+}
+
+/* ---------- Network: POST the ZPL to the printer's /pstprnt ---------- */
+// The printer sends no CORS headers, so this is a "no-cors" request: Chrome
+// sends it but won't show us the reply. A network error (wrong address,
+// printer off, tablet on another network) still fails the fetch, so a
+// resolve means the printer took the request.
+// targetAddressSpace 'local' is Chrome's Local Network Access opt-in: it lets
+// an https page (GitHub Pages) reach a plain-http device on the local network
+// after the user allows it once, instead of blocking it as mixed content.
+async function sendNetwork(zpl){
+  const url = printerPostUrl(Store.getPrinterIp());
+  if(!url) throw new Error('No printer IP address set. Add it in Settings');
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 30000);
+  try{
+    await fetch(url, { method: 'POST', mode: 'no-cors', body: zpl, signal: ctl.signal,
+      headers: { 'Content-Type': 'text/plain' }, targetAddressSpace: 'local' });
+  }catch(e){
+    if(e && e.name === 'AbortError') throw new Error('The printer at ' + Store.getPrinterIp() + ' didn’t answer');
+    throw new Error('Couldn’t reach the printer at ' + Store.getPrinterIp() +
+      ' (check the address, that it’s on, and that the tablet is on the same network; if Chrome asked about local network access, allow it)');
+  }finally{
+    clearTimeout(timer);
   }
 }
 
@@ -5800,6 +5877,12 @@ async function startPrintAllLabels(){
   const btn = document.getElementById('btnPrintLabels');
   if(!job || btn.disabled) return;
   if(!AppState.files.some(f => f.kind === 'drawings')){ toast('No cassette drawings on this job', 'err'); return; }
+  if(Store.getPrintMethod() === 'network' && !Store.getPrinterIp()){
+    toast('Add the printer\u2019s IP address in Settings first', 'err');
+    fillPrinterSettings();
+    document.getElementById('btnSettings').click();
+    return;
+  }
   const idle = btn.innerHTML;
   btn.disabled = true;
   try{
@@ -5830,7 +5913,9 @@ function confirmPrintAll(job, sum){
       '<b>' + sum.labels + ' label' + (sum.labels === 1 ? '' : 's') + '</b> for <b>' + sum.list.length + ' mark' + (sum.list.length === 1 ? '' : 's') + '</b>, ' +
       escapeHtml(job.zone || '') + ' (' + escapeHtml(job.workOrderId || '') + ').<br>' +
       'Label size ' + cfg.widthMm + ' × ' + cfg.heightMm + ' mm, ' +
-      (Store.getPrintMethod() === 'dialog' ? 'Android print dialog.' : 'Bluetooth' + (Printer.connected() ? ' to ' + escapeHtml(Printer.name()) : '') + '.') +
+      (Store.getPrintMethod() === 'dialog' ? 'Android print dialog.'
+        : Store.getPrintMethod() === 'network' ? 'network printer at ' + escapeHtml(Store.getPrinterIp() || '(no IP set)') + '.'
+        : 'Bluetooth' + (Printer.connected() ? ' to ' + escapeHtml(Printer.name()) : '') + '.') +
       '<div class="marks">' + escapeHtml(marks) + '</div>' +
       (sum.unread.length ? '<div class="warn">' + sum.unread.length + ' page' + (sum.unread.length === 1 ? '' : 's') +
         ' couldn’t be read and won’t get a label: ' +
@@ -5852,7 +5937,7 @@ function confirmPrintAll(job, sum){
       }).join(''),
       (i, n) => toast('Sending labels to the printer: ' + Math.round(100 * i / n) + '%')
     );
-    if(ok && Store.getPrintMethod() === 'bluetooth') toast(sum.labels + ' label' + (sum.labels === 1 ? '' : 's') + ' sent', 'ok');
+    if(ok && Store.getPrintMethod() !== 'dialog') toast(sum.labels + ' label' + (sum.labels === 1 ? '' : 's') + ' sent', 'ok');
   });
   listEl.appendChild(go);
   document.getElementById('modalOverlay').classList.add('show');
@@ -5876,11 +5961,17 @@ function fillPrinterSettings(){
   document.getElementById('labelH').value = cfg.heightMm;
   document.getElementById('labelDpi').value = String(cfg.dpi);
   document.getElementById('printMethod').value = Store.getPrintMethod();
+  document.getElementById('printerIpInput').value = Store.getPrinterIp();
   updatePrinterUi();
 }
+document.getElementById('printerIpInput').addEventListener('change', e => {
+  Store.setPrinterIp(e.target.value);
+  e.target.value = Store.getPrinterIp();
+  updatePrinterUi();
+});
 document.getElementById('btnSettings').addEventListener('click', fillPrinterSettings);
 document.getElementById('printerPill').addEventListener('click', async () => {
-  if(Store.getPrintMethod() === 'dialog' || Printer.connected()){ document.getElementById('btnSettings').click(); return; }
+  if(Store.getPrintMethod() !== 'bluetooth' || Printer.connected()){ document.getElementById('btnSettings').click(); return; }
   await connectPrinterFromTap();
 });
 document.getElementById('btnConnectPrinter').addEventListener('click', connectPrinterFromTap);
@@ -5888,7 +5979,7 @@ document.getElementById('btnForgetPrinter').addEventListener('click', () => { Pr
 document.getElementById('btnTestPrint').addEventListener('click', async () => {
   const cfg = Store.getLabelCfg();
   const ok = await printLabels([testLabelZpl(cfg)], () => '<div class="hl-page" style="display:flex;align-items:center;justify-content:center;font-size:20pt;font-weight:700;border:1mm solid #000;box-sizing:border-box;">CASSETTE CHECKLIST</div>');
-  if(ok && Store.getPrintMethod() === 'bluetooth') toast('Test label sent', 'ok');
+  if(ok && Store.getPrintMethod() !== 'dialog') toast('Test label sent', 'ok');
 });
 document.getElementById('printMethod').addEventListener('change', e => { Store.setPrintMethod(e.target.value); updatePrinterUi(); });
 ['labelW', 'labelH', 'labelDpi'].forEach(id => document.getElementById(id).addEventListener('change', () => {

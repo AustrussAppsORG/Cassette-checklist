@@ -58,7 +58,8 @@ function loadParsers(){
     return { CONFIG, loadPdf, extractCutList, buildDrawingIndex,
              annotateCutListPdf, annotateDrawingsPdf, classifyAttachments, extractTags,
              markupKeywords, parseMarkupKeywords,
-             cassetteLabelList, cassetteLabelLayout, cassetteLabelZpl, cassetteBatchZpl, labelJob, drawingRef };`);
+             cassetteLabelList, cassetteLabelLayout, cassetteLabelZpl, cassetteBatchZpl, labelJob, drawingRef,
+             normalisePrinterHost, printerPostUrl };`);
   return fn(...Object.values(ctx));
 }
 
@@ -247,6 +248,11 @@ for(const f of files){
     if(parts.slice(1).some(z => z.includes('^GFA') || !z.includes('^XGR:CSCLOGO.GRF'))) fail('a label resends the logo instead of recalling it');
     if(parts.length !== sum.list.length + 1) fail('expected one send per mark plus the logo');
   }
+  [['192.168.1.50', 'http://192.168.1.50/pstprnt'], [' http://192.168.1.50/ ', 'http://192.168.1.50/pstprnt'],
+   ['192.168.1.50:8080', 'http://192.168.1.50:8080/pstprnt'], ['https://zt411-cassette.local/index.html', 'http://zt411-cassette.local/pstprnt'],
+   ['', '']].forEach(([typed, url]) => {
+    if(api.printerPostUrl(typed) !== url) fail('printer address "' + typed + '" gave ' + api.printerPostUrl(typed) + ', not ' + url);
+  });
   const d = api.drawingRef('25411-LGS-E1-270 [C] BUILDING E - PRODUCTION - CASSETTES.pdf');
   if(d !== 'LGS-E1-270 [C]') fail('drawingRef gave ' + d);
 }
